@@ -38,7 +38,7 @@ export function render() {
     <div class="chips" style="margin-top:12px">${Object.entries(BENEFITS).map(([k]) => `<span class="pill info">${esc(t(k))}</span>`).join('')}</div>
     <div class="note">${icon('clock', 16)}<span>Avtomatik hisoblashda tarifning kuchga kirgan sanasi hisobga olinadi; oʻtgan davrlar qayta hisoblanmaydi.</span></div>`);
   const months = [['ytd', t('ytd')], ...Array.from({ length: MONTHS }, (_, i) => [String(i), mon(i)])];
-  return `<div class="page-h"><div><h1>${t('fees')}</h1><p>${t('demoNote')}</p></div><div class="card-a"><button class="btn" id="fExport">${icon('download', 15)} CSV</button></div></div>
+  return `<div class="page-h"><div><h1>${t('fees')}</h1></div><div class="card-a"><button class="btn" id="fExport">${icon('download', 15)} CSV</button></div></div>
     ${drillBar('fees')}<div class="grid g4" style="margin-bottom:14px">
       ${kpi({ label: t('charged'), value: `${short(tot.ch)} <small>${t('sum')}</small>`, sub: f.m === 'ytd' ? t('ytd') : mon(+f.m), ic: 'fees', d: monthMode && hasPrev ? { now: tot.ch, prev: tot.pch } : null })}
       ${kpi({ label: t('received'), value: `${short(tot.rc)} <small>${t('sum')}</small>`, sub: t('bankOnly'), ic: 'bank', tone: 'ok', d: monthMode && hasPrev ? { now: tot.rc, prev: tot.prc } : null, drill: `bank?st=matched&m=${f.m === 'ytd' ? '' : f.m}&region=${f.region}&soc=${f.soc}` })}

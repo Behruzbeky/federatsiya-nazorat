@@ -1,5 +1,5 @@
 import { t, mon } from '../i18n.js';
-import { table, pill, esc, num, short, kpi, date, icon, segmented, toast, downloadCSV, card, pct } from '../ui.js';
+import { table, pill, esc, num, short, kpi, date, icon, segmented, drawer, closeDrawer, toast, downloadCSV, card, pct } from '../ui.js';
 import { obligations, S, can, log, orgName, resetCache, metrics } from '../store.js';
 import { MONTHS, TODAY } from '../data.js';
 import { F, wire, opt, drillBar } from './_common.js';
@@ -67,9 +67,25 @@ export function mount(el, rerender) {
       o.status = o.dueDate < TODAY ? 'unconfirmed' : 'ordered';
       log('order', 'Toʻlov topshiriqnomasi yaratildi', o.id, o.orderNo);
     } else {
-      o.bankRef = `TXN${Math.floor(60000000 + Math.random() * 999999)}`; o.bankDate = new Date(); o.paid = o.amount;
-      o.status = o.bankDate <= o.dueDate ? 'done' : 'doneLate';
-      log('confirm', 'Toʻlov bank tomonidan tasdiqlandi', o.id, o.bankRef);
+      drawer(t('attachBank'), `<form id="receipt"><label class="field">${t('bank')} · №<input name="ref" required maxlength="80"></label><label class="field">${t('date')}<input type="date" name="day" required></label><label class="field">${t('amount')} · ${t('sum')}<input type="number" min="0.01" step="0.01" name="amount" required></label><button class="btn primary" type="submit">${t('save')}</button></form>`);
+      const form = document.getElementById('receipt');
+      form.elements.ref.focus();
+      form.onsubmit = event => {
+        event.preventDefault();
+        const reference = form.elements.ref.value.trim();
+        if (!reference || o.receipts?.some(r => r.reference === reference) || o.bankRef === reference) {
+          toast(t('duplicate'), 'bad'); return;
+        }
+        const amount = form.elements.amount.valueAsNumber;
+        o.bankDate = new Date(form.elements.day.value + 'T00:00:00');
+        (o.receipts ||= []).push({reference, amount, date: o.bankDate});
+        o.bankRef = reference;
+        o.paid = Math.round((o.paid + amount) * 100) / 100;
+        o.status = o.paid < o.amount ? 'partial' : o.bankDate <= o.dueDate ? 'done' : 'doneLate';
+        log('confirm', String(amount), o.id, reference);
+        closeDrawer(); resetCache(); toast(t('actionLogged')); rerender();
+      };
+      return;
     }
     resetCache(); toast(t('actionLogged')); rerender();
   });

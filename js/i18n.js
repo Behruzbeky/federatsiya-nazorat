@@ -3,7 +3,7 @@ const D = {
   uz: {
     app: 'Federatsiya Nazorat', org: 'Oʻzbekiston isteʼmolchilar huquqlarini himoya qilish jamiyatlari federatsiyasi',
     tagline: 'Aʼzolar, badallar va ajratmalarning yagona elektron nazorati',
-    login: 'Tizimga kirish', loginHint: 'Demo rejim: rolni tanlang — maʼlumotlar sinov uchun yaratilgan',
+    login: 'Tizimga kirish', loginHint: 'Kirish uchun rolni tanlang',
     username: 'Login', password: 'Parol', role: 'Rol', next: 'Davom etish', signIn: 'Kirish', back: 'Orqaga',
     otpTitle: 'Ikki bosqichli tasdiqlash', otpHint: 'Telefoningizga yuborilgan 6 xonali kod (demo: 246810)', otpBad: 'Kod notoʻgʻri',
     secure: 'Demo: 2FA va audit jurnali namunasi',
@@ -68,7 +68,7 @@ const D = {
   },
   ru: {
     org: 'Федерация обществ защиты прав потребителей Узбекистана', tagline: 'Единый электронный контроль членов, взносов и отчислений',
-    login: 'Вход в систему', loginHint: 'Демо-режим: выберите роль — данные сгенерированы для теста', username: 'Логин', password: 'Пароль', role: 'Роль',
+    login: 'Вход в систему', loginHint: 'Выберите роль для входа', username: 'Логин', password: 'Пароль', role: 'Роль',
     next: 'Продолжить', signIn: 'Войти', back: 'Назад', otpTitle: 'Двухфакторное подтверждение', otpHint: '6-значный код из SMS (демо: 246810)', otpBad: 'Неверный код',
     secure: 'Демо: образец 2FA и журнала аудита',
     demoBanner: 'без настоящей аутентификации, синтетические данные',
@@ -112,7 +112,7 @@ const D = {
   },
   en: {
     org: 'Federation of Consumer Rights Protection Societies of Uzbekistan', tagline: 'Unified electronic control of members, fees and allocations',
-    login: 'Sign in', loginHint: 'Demo mode: pick a role — data is generated for testing', username: 'Login', password: 'Password', role: 'Role', next: 'Continue', signIn: 'Sign in', back: 'Back',
+    login: 'Sign in', loginHint: 'Choose a role to sign in', username: 'Login', password: 'Password', role: 'Role', next: 'Continue', signIn: 'Sign in', back: 'Back',
     otpTitle: 'Two-factor verification', otpHint: '6-digit SMS code (demo: 246810)', otpBad: 'Wrong code', secure: 'Demo: sample 2FA and audit trail',
     demoBanner: 'no real authentication, synthetic data',
     pp: 'pp', vsPrev: 'Change vs previous month', liveFeed: 'Live receipts', liveNote: 'from the bank feed in real time (demo stream)', regionsCollect: 'Collection by region', pause: 'Pause', resume: 'Resume',
@@ -150,6 +150,12 @@ const D = {
     saved: 'Saved', exported: 'File ready', actionLogged: 'Action recorded in audit log',
   },
 };
+Object.assign(D.uz, {"kind":"Manba","memberDues":"Aʼzolik badali","sponsor":"Homiylik","grant":"Grant","aid":"Begʻaraz yordam","loanAid":"Qaytariladigan yordam","otherReceipt":"Boshqa tushum","bankOnly":"Koʻchirmani yuklang, keyin tushum manbasini tasdiqlang."});
+Object.assign(D.ru, {"kind":"Источник поступления","memberDues":"Членский взнос","sponsor":"Спонсорство","grant":"Грант","aid":"Безвозмездная помощь","loanAid":"Возвратная помощь","otherReceipt":"Прочее поступление","bankOnly":"Загрузите выписку и уточните источник каждого поступления."});
+Object.assign(D.en, {"kind":"Receipt category","memberDues":"Membership dues","sponsor":"Sponsorship","grant":"Grant","aid":"Non-repayable aid","loanAid":"Repayable aid","otherReceipt":"Other receipt","bankOnly":"Upload a statement and review each receipt category."});
+D.uz.r_overview = 'Barcha imkoniyatlar';
+D.ru.r_overview = 'Все возможности';
+D.en.r_overview = 'All features';
 D.ru.app = D.en.app = D.uz.app;
 
 let lang = 'uz';

@@ -1,9 +1,9 @@
 // Demo dataset + business rules for Federatsiya Nazorat.
 // Everything is generated deterministically from a seed so every reload shows the same numbers.
 
-export const TODAY = new Date(2026, 9, 31);
+export const TODAY = new Date(2026, 10, 24);
 export const YEAR = 2026;
-export const MONTHS = 10; // Jan..Oct 2026 are open periods
+export const MONTHS = 11; // Jan..Oct 2026 are open periods
 
 function rng(seed) {
   return () => {
@@ -44,7 +44,7 @@ export const RULES = [
   { id: 'R-5.10', source: 'regionDirect', ver: 'v2014.1', basis: 'Ustav 5.10 · Tartib 3.4', from: '2014-04-29',
     parts: [['groups', 10], ['center', 36], ['region', 54]] },
   { id: 'R-OTH', source: 'regionOther', ver: 'v2014.1', basis: 'Tartib 3.5', from: '2014-04-29',
-    parts: [['center', 10], ['region', 90]], clarify: true },
+    parts: null, blocked: 'separate' },
   { id: 'R-NO', source: 'regionFromSocieties', ver: '—', basis: 'Ustav 5.10', parts: null, blocked: 'redistribution' },
   { id: 'R-SEP', source: 'restricted', ver: '—', basis: 'Tartib 2.7', parts: null, blocked: 'separate' },
 ];
@@ -64,7 +64,7 @@ export function distribute(amount, ruleId) {
 
 export const TARIFFS = [
   { id: 'T-24', from: '2024-01-01', to: '2025-12-31', monthly: 10000, entry: 20000, decision: 'Kengash qarori №3/23' },
-  { id: 'T-26', from: '2026-01-01', to: null, monthly: 12000, entry: 25000, decision: 'Kengash qarori №1/26' },
+  { id: 'T-26', from: '2026-01-01', to: null, monthly: 1360000 * 0.008, entry: 0, decision: '0,8%' },
 ];
 const TARIFF = TARIFFS[1];
 export const BENEFITS = { pensioner: 0.5, disabled: 1, student: 0.5 };
@@ -94,7 +94,7 @@ RAW.forEach(([uz, ru, en, ds], ri) => {
   REGIONS.push(region);
   ds.forEach((d, di) => {
     const s = { id: `${region.id}-S${di + 1}`, region: region.id, name: d, groups: [],
-      payRate: 0.62 + R() * 0.36, discipline: R(), account: `DEMO0000${int(100000000000, 999999999999)}` };
+      payRate: 0.62 + R() * 0.36, discipline: R(), account: `TEST0000${int(100000000000, 999999999999)}` };
     region.societies.push(s.id); SOCIETIES.push(s);
     const gn = int(2, 3);
     for (let g = 1; g <= gn; g++) {
@@ -132,7 +132,7 @@ for (const s of SOCIETIES) {
     MEMBERS.push({
       id: `FN-${String(seq++).padStart(6, '0')}`,
       name: `${f ? last + 'a' : last} ${f ? pick(FIRST_F) : pick(FIRST_M)} ${pick(PATR)} ${f ? 'qizi' : 'oʻgʻli'}`,
-      gender: f ? 'f' : 'm', doc: `XX-DEMO-${int(100000, 999999)}`,
+      gender: f ? 'f' : 'm', doc: `XX-${int(100000, 999999)}`,
       joined, order: `№${int(1, 140)}-B`, region: s.region, society: s.id, group: pick(s.groups),
       status, benefit, startM, due, paid: Math.max(0, paid), ph: R(),
       phone: `+998 ${pick(['90', '91', '93', '94', '97', '99', '88'])} ••• •• ${int(10, 99)}`,
@@ -207,7 +207,7 @@ for (let m = 0; m < MONTHS; m++) {
 // can be drilled down to the bank lines it came from.
 export const BANK = [];
 let tseq = 1;
-const MON_UZ = ['yanvar', 'fevral', 'mart', 'aprel', 'may', 'iyun', 'iyul', 'avgust', 'sentabr', 'oktyabr'];
+const MON_UZ = ['yanvar', 'fevral', 'mart', 'aprel', 'may', 'iyun', 'iyul', 'avgust', 'sentabr', 'oktyabr', 'noyabr'];
 const lastDay = (m) => (m === MONTHS - 1 ? TODAY.getDate() : new Date(YEAR, m + 1, 0).getDate());
 for (let m = 0; m < MONTHS; m++) {
   for (const s of SOCIETIES) {
@@ -266,7 +266,7 @@ for (const g of GROUPS) {
 export const USERS = ['A. Karimov (markaziy moliya)', 'D. Rahimova (buxgalter)', 'S. Yusupov (rais)', 'N. Saidova (auditor)', 'tizim'];
 export const AUDIT = [];
 const ACT = [['import', 'Bank koʻchirmasi yuklandi'], ['confirm', 'Toʻlov bank tomonidan tasdiqlandi'], ['member', 'Aʼzo maʼlumoti oʻzgartirildi'],
-  ['order', 'Toʻlov topshiriqnomasi yaratildi'], ['rule', 'Qoida versiyasi koʻrib chiqildi'], ['login', 'Tizimga kirish (2FA)'], ['register', 'Reyestr yuborildi']];
+  ['order', 'Toʻlov topshiriqnomasi yaratildi'], ['rule', 'Qoida versiyasi koʻrib chiqildi'], ['login', 'Tizimga kirish'], ['register', 'Reyestr yuborildi']];
 for (let i = 0; i < 60; i++) {
   const [k, t] = pick(ACT); const s = pick(SOCIETIES);
   AUDIT.push({ at: new Date(YEAR, 9, 31 - Math.floor(i / 3), int(8, 18), int(0, 59)), user: pick(USERS), kind: k, text: t,

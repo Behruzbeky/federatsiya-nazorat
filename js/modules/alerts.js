@@ -1,10 +1,10 @@
 import { t, mon } from '../i18n.js';
 import { esc, num, icon, date, segmented, drawer, closeDrawer, toast, kpi, drillAttr } from '../ui.js';
 import { obligations, bank, registers, S, orgName, log } from '../store.js';
-import { TODAY, MONTHS, nthWorkday, byId } from '../data.js';
+import { AUDIT, TODAY, MONTHS, nthWorkday, byId } from '../data.js';
 import { F, wire } from './_common.js';
 
-const closed = new Map(); // task id -> { measures, at, by }
+const closed = new Map(AUDIT.filter(e => e.kind === "task" && e.text === "Topshiriq yopildi").map(e => [e.obj, {measures:e.basis, at:e.at, by:e.user}])); // task id -> { measures, at, by }
 function level(days) { return days >= 10 ? ['e4', 'bad'] : days > 0 ? ['e3', 'bad'] : days === 0 ? ['e2', 'warn'] : ['e1', 'info']; }
 
 function build() {
@@ -33,7 +33,7 @@ export function render() {
       ${kpi({ label: t('a_unclear'), value: num(all.filter((x) => x.ic === 'bank').length), sub: t('r_acc'), ic: 'bank', drill: 'bank?st=unclear' })}
       ${kpi({ label: t('closed'), value: num(closed.size), sub: t('measures'), ic: 'check', tone: 'ok', drill: 'alerts?tab=closed' })}
     </div>
-    <section class="card"><div class="toolbar">${segmented('alTab', [['open', t('open')], ['closed', t('closed')]], f.tab)}<span class="muted small">${t('demoNote')}</span></div>
+    <section class="card"><div class="toolbar">${segmented('alTab', [['open', t('open')], ['closed', t('closed')]], f.tab)}</div>
       ${list.length ? list.map((x) => `<div class="task ${closed.has(x.id) ? 'done' : x.tone}"><span class="ti">${icon(closed.has(x.id) ? 'check' : x.ic, 16)}</span>
         <div class="drill"${drillAttr(x.go, x.title)}><b>${esc(x.title)}</b><p>${esc(x.text)}</p><p>${t('assignee')}: <b style="font-size:12px">${esc(x.who)}</b>${closed.has(x.id) ? ` · ${t('measures')}: ${esc(closed.get(x.id).measures)} · ${date(closed.get(x.id).at)}` : ''}</p></div>
         ${closed.has(x.id) ? '' : `<button class="btn sm" data-close="${esc(x.id)}">${t('closeTask')}</button>`}</div>`).join('') : `<p class="muted">${t('noData')}</p>`}</section>`;

@@ -1,14 +1,12 @@
 import { t, mon, monFull } from '../i18n.js';
 import { kpi, card, donut, gauge, setGauge, short, num, pct, esc, pill, date, icon, segmented, drillAttr, delta, setDelta } from '../ui.js';
 import { areaChart, mountCharts, updateChart, capsules, updateCapsule, countUp } from '../charts.js';
-import { metrics, ranking, obligations, registers, societies, S, orgName, scopeType, resetCache, regionName } from '../store.js';
+import { bank, metrics, ranking, obligations, registers, societies, S, orgName, scopeType, resetCache, regionName } from '../store.js';
 import { distribute, MONTHS, TODAY, AUDIT, AGG, BANK, nthWorkday, byId, YEAR } from '../data.js';
 import { F, wire } from './_common.js';
 
 const COLORS = { region: '#2f8cff', center: '#ef3b45', society: '#4fc3ff', groups: '#e8c27a' };
 const CODES = { R01: 'QR', R02: 'AN', R03: 'BU', R04: 'FA', R05: 'JI', R06: 'XO', R07: 'NA', R08: 'NV', R09: 'QA', R10: 'SA', R11: 'SI', R12: 'SU', R13: 'TV', R14: 'TSh' };
-const feed = []; // latest live receipts (kept across visits)
-let timer = 0, paused = false;
 
 const capItems = (rk) => rk.slice(0, 14).map((r) => ({ id: r.id, label: CODES[r.id] || r.name.split(' ')[0], v: r.collect, text: `${r.name}: ${pct(r.collect, 1)}`, tone: r.collect < 0.72 ? 'bad' : '' }));
 const feedRow = (f) => `<div class="drill"${drillAttr(`bank?q=${f.id}`, f.id)}><span class="fi">${icon('bank', 15)}</span><div><b>${esc(f.soc)}</b><small>${esc(f.id)} · ${esc(f.time)}</small></div><b>+${num(f.amount)}</b></div>`;
@@ -49,8 +47,8 @@ export function render() {
   const caps = card(scopeType() === 'republic' ? t('regionsCollect') : t('k_collect'), capsules(capItems(ranking())),
     { actions: `<span class="muted small">${t('k_collect')} · ${t('ytd')}</span>` });
 
-  const live = card(t('liveFeed'), `<p class="muted small" style="margin:-8px 0 10px">${t('liveNote')}</p><div class="feed" id="feed">${feed.slice(0, 6).map(feedRow).join('')}</div>`,
-    { actions: `<span class="live"><i></i>LIVE</span><button class="btn sm ghost" id="livePause">${paused ? t('resume') : t('pause')}</button>` });
+  const recent = bank().filter(b => b.status === "matched").sort((a, b) => b.date - a.date).slice(0, 6);
+  const live = card(t("bank"), `<div class="feed">${recent.map(b => feedRow({ id: b.id, soc: orgName(b.society), amount: b.amount, time: date(b.date) })).join("")}</div>`);
 
   const od = m.overdue.slice().sort((a, b) => (b.amount - b.paid) - (a.amount - a.paid)).slice(0, 6);
   const odCard = card(t('overdueList'), od.length ? `<div class="tbl-wrap"><table class="tbl"><tbody>${od.map((o) => `<tr class="drill"${drillAttr(`transfers?st=all&q=${o.id}`, o.id)}><td>${esc(orgName(o.from))}<br><small>→ ${esc(orgName(o.to))} · ${mon(o.month)} · ${o.pct}%</small></td>
@@ -79,44 +77,8 @@ export function render() {
       <div class="grid g-main">${odCard}${dlCard}</div></div>`;
 }
 
-/* ---------- real-time demo stream: a bank receipt every ~3 s updates everything in place ---------- */
-function tick(root) {
-  if (!root.isConnected || S.page !== 'dashboard') { clearTimeout(timer); timer = 0; return; }
-  if (!paused && !document.hidden) { // no work while the tab is in the background
-    const socs = societies(); const s = socs[Math.floor(Math.random() * socs.length)];
-    const amount = (1 + Math.floor(Math.random() * 24)) * 12000;
-    AGG[s.id].received[MONTHS - 1] += amount;
-    const id = `TXN${String(61000000 + Math.floor(Math.random() * 899999))}`;
-    BANK.unshift({ id, date: new Date(), amount, payer: `${s.name} tayanch guruhi`, account: s.account, society: s.id, region: s.region, purpose: 'Aʼzolik badali (onlayn)', status: 'matched', month: MONTHS - 1 });
-    const now = new Date();
-    feed.unshift({ id, soc: `${s.name} · ${regionName(s.region)}`, amount, time: `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}:${String(now.getSeconds()).padStart(2, '0')}` });
-    feed.length = Math.min(feed.length, 12);
-    resetCache();
-    const m = metrics(); const f = F('dashboard');
-    const from = f.range === 'q' ? MONTHS - 3 : f.range === 'h' ? MONTHS - 6 : 0;
-    countUp(root.querySelector('[data-k="collect"]'), m.collect, (v) => pct(v));
-    countUp(root.querySelector('[data-k="debt"]'), m.debt, (v) => short(v));
-    countUp(root.querySelector('[data-k="rc"]'), m.rc, (v) => short(v));
-    countUp(root.querySelector('[data-k="rcMonth"]'), m.received[MONTHS - 1], (v) => short(v));
-    setDelta(root, 'collect', { now: m.collect, prev: m.prev.collect, pp: true });
-    setDelta(root, 'debt', { now: m.debt, prev: m.prev.debt, good: 'down' });
-    setDelta(root, 'month', { now: m.received[MONTHS - 1], prev: m.prev.month });
-    root.querySelectorAll('[data-k="collect"],[data-k="rc"],[data-k="rcMonth"]').forEach((el) => { el.classList.remove('flash'); void el.offsetWidth; el.classList.add('flash'); });
-    updateChart('rcpt', m.received.slice(from), m.charged.slice(from));
-    setGauge(root.querySelector('#dGauge'), m.collect);
-    const dv = root.querySelector('#dDonut .d-val'); if (dv) dv.textContent = short(m.received[MONTHS - 1]);
-    const unit = scopeType() === 'republic' ? s.region : s.id;
-    const r = ranking().find((x) => x.id === unit); if (r) updateCapsule(root, unit, r.collect, `${r.name}: ${pct(r.collect, 1)}`);
-    const box = root.querySelector('#feed');
-    if (box) { box.insertAdjacentHTML('afterbegin', feedRow(feed[0])); while (box.children.length > 6) box.lastElementChild.remove(); }
-  }
-  timer = setTimeout(() => tick(root), 2600 + Math.random() * 1800);
-}
-
 export function mount(el, rerender) {
   wire(el, 'dashboard', rerender, ({ name, value }) => { if (name === 'dashRange') { F('dashboard').range = value; rerender(); } });
   mountCharts(el);
-  el.querySelector('#livePause').addEventListener('click', (e) => { paused = !paused; e.currentTarget.textContent = paused ? t('resume') : t('pause'); });
   el.addEventListener('click', (e) => { const c = e.target.closest('[data-cap]'); if (c && byId[c.dataset.cap]) { S.filters.fees = scopeType() === 'republic' ? { region: c.dataset.cap, _via: regionName(c.dataset.cap) } : { soc: c.dataset.cap, _via: byId[c.dataset.cap].name }; location.hash = '#/fees'; } });
-  clearTimeout(timer); timer = setTimeout(() => tick(el), 1500);
 }

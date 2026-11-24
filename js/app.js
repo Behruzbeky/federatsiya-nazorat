@@ -5,14 +5,12 @@ import { S, ROLES, metrics, bank, members, societies, resetCache, log, orgName, 
 
 const $ = (s) => document.querySelector(s);
 const NAV = ['dashboard', 'members', 'fees', 'bank', 'distribution', 'transfers', 'groups', 'reports', 'alerts', 'audit', 'settings'];
-const HIDE = { group: ['bank', 'distribution', 'settings', 'audit'], chair: ['settings'], acc: ['settings'], region: ['settings'], head: [] };
 const modules = {};
 const load = (name) => modules[name] || (modules[name] = import(`./modules/${name}.js`));
 
 function applyStatic() {
   document.documentElement.lang = getLang();
   document.querySelectorAll('[data-t]').forEach((el) => { el.textContent = t(el.dataset.t); });
-  $('#secureLine').innerHTML = `${icon('lock', 13)} ${esc(t('secure'))}`;
   $('#langLogin').innerHTML = langSeg();
   $('#themeLogin').innerHTML = themeBtn();
   $('#loginFlow').innerHTML = ['p1', 'p2', 'p3', 'p4', 'p5', 'p6', 'p7', 'p8'].map((k, i) => `<li style="animation-delay:${0.15 + i * 0.06}s"><b>${i + 1}</b>${esc(t(k))}</li>`).join('');
@@ -32,47 +30,17 @@ function scopeLabel(r) {
   if (type === 'region') return regionName(id);
   return orgName(id);
 }
-function showStep(n) {
-  document.querySelectorAll('.step').forEach((s) => { s.hidden = s.dataset.step !== String(n); });
-  if (n === 2) {
-    $('#otp').innerHTML = Array.from({ length: 6 }, () => '<input inputmode="numeric" autocomplete="one-time-code">').join('');
-    $('.otp-ic').innerHTML = icon('lock', 22);
-    $('#otpErr').hidden = true;
-    $('#otp input').focus();
-  }
-}
 function wireLogin() {
-  $('#loginForm').addEventListener('submit', (e) => {
-    e.preventDefault();
-    const step = document.querySelector('.step:not([hidden])').dataset.step;
-    if (step === '1') return showStep(2);
-    const code = [...document.querySelectorAll('#otp input')].map((i) => i.value).join('');
-    if (code !== '246810') { $('#otpErr').hidden = false; $('#otpErr').textContent = t('otpBad'); return; }
+  $('#loginForm').addEventListener('submit', (event) => {
+    event.preventDefault();
     enter(pickedRole);
   });
-  $('#otp').addEventListener('input', (e) => {
-    const all = [...document.querySelectorAll('#otp input')];
-    const i = e.target; const digits = i.value.replace(/\D/g, '');
-    // spread fast input / autofill across the boxes
-    let k = all.indexOf(i);
-    if (!digits) i.value = '';
-    for (const d of digits) { if (k >= all.length) break; all[k++].value = d; }
-    if (digits) (all[Math.min(k, all.length - 1)]).focus();
-    if (all.every((x) => x.value)) $('#loginForm').requestSubmit();
-  });
-  $('#otp').addEventListener('keydown', (e) => { if (e.key === 'Backspace' && !e.target.value && e.target.previousElementSibling) e.target.previousElementSibling.focus(); });
-  $('#otp').addEventListener('paste', (e) => {
-    const d = (e.clipboardData.getData('text') || '').replace(/\D/g, '').slice(0, 6); if (!d) return;
-    e.preventDefault(); document.querySelectorAll('#otp input').forEach((x, k) => { x.value = d[k] || ''; });
-    if (d.length === 6) $('#loginForm').requestSubmit();
-  });
-  $('#otpBack').addEventListener('click', () => showStep(1));
 }
 
 function enter(role) {
   S.role = role; resetCache();
   try { sessionStorage.setItem('fn.role', role.id); } catch (e) { /* ignore */ }
-  log('login', 'Demo kirish (2FA imitatsiyasi)', role.id);
+  log('login', 'Tizimga kirish', role.id);
   $('#login').hidden = true; $('#app').hidden = false; document.body.classList.add('in-app');
   if (!location.hash) location.hash = '#/dashboard';
   route();
@@ -80,19 +48,18 @@ function enter(role) {
 function logout() {
   S.role = null; try { sessionStorage.removeItem('fn.role'); } catch (e) { /* ignore */ }
   $('#app').hidden = true; $('#login').hidden = false; document.body.classList.remove('in-app');
-  closeDrawer(); showStep(1); applyStatic(); history.replaceState(null, '', location.pathname);
+  closeDrawer(); applyStatic(); history.replaceState(null, '', location.pathname);
 }
 
 /* ---------------- Shell ---------------- */
-const visibleNav = () => NAV.filter((n) => !(HIDE[S.role.id] || []).includes(n));
 function renderShell() {
   const m = metrics();
   const alertsN = m.overdue.length + bank().filter((b) => b.status === 'unclear').length;
-  $('#rail').innerHTML = `<img class="logo" src="assets/logo-256.webp" alt="" width="44" height="44">${visibleNav().map((n, i) =>
-    `${n === 'reports' ? '<span class="div"></span>' : ''}<a href="#/${n}" class="${S.page === n ? 'on' : ''}" data-label="${esc(t(n))}" aria-label="${esc(t(n))}">${icon(n, 19)}${n === 'alerts' && alertsN ? `<span class="badge">${alertsN > 99 ? '99+' : alertsN}</span>` : ''}</a>`).join('')}
-    <span class="sep"></span><a href="#" data-action="logout" data-label="${esc(t('logout'))}" aria-label="${esc(t('logout'))}">${icon('logout', 19)}</a>`;
+  $('#rail').innerHTML = `<img class="logo" src="assets/logo-256.webp" alt="" width="44" height="44">${NAV.map((n, i) =>
+    `${n === 'reports' ? '<span class="div"></span>' : ''}<a href="#/${n}" class="${S.page === n ? 'on' : ''}" aria-current="${S.page === n ? 'page' : 'false'}" data-label="${esc(t(n))}" aria-label="${esc(t(n))}">${icon(n, 19)}<span class="nav-name">${esc(t(n))}</span>${n === 'alerts' && alertsN ? `<span class="badge">${alertsN > 99 ? '99+' : alertsN}</span>` : ''}</a>`).join('')}
+    <span class="sep"></span><a href="#" data-action="logout" data-label="${esc(t('logout'))}" aria-label="${esc(t('logout'))}">${icon('logout', 19)}<span class="nav-name">${esc(t('logout'))}</span></a>`;
   const initials = S.role.user.split(/[ .]+/).filter(Boolean).map((p) => p[0]).join('').slice(0, 2);
-  $('#top').innerHTML = `<div class="crumbs"><b>${esc(t(S.page))}</b><span>${esc(scopeLabel(S.role))} · <b class="demo-tag">DEMO</b> ${esc(t('demoBanner'))}</span></div>
+  $('#top').innerHTML = `<div class="crumbs"><b>${esc(t(S.page))}</b><span>${esc(scopeLabel(S.role))}</span></div>
     <label class="searchbox">${icon('search', 16)}<input id="q" placeholder="${esc(t('search'))}" autocomplete="off"><kbd>Ctrl K</kbd><div class="results" id="qr" hidden></div></label>
     <div id="langTop">${langSeg()}</div>${themeBtn()}
     <a class="icon-btn" href="#/alerts" aria-label="${esc(t('alerts'))}">${icon('alerts', 17)}${alertsN ? `<span class="badge">${alertsN > 99 ? '99+' : alertsN}</span>` : ''}</a>
@@ -103,7 +70,11 @@ let routeSeq = 0;
 async function route() {
   if (!S.role) return;
   const name = (location.hash.replace('#/', '') || 'dashboard').split('?')[0];
-  S.page = visibleNav().includes(name) ? name : 'dashboard';
+  S.page = NAV.includes(name) ? name : 'dashboard';
+  const params = new URLSearchParams(location.hash.split('?')[1] || '');
+  const keys = {distribution:['ref','rule'], transfers:['st','q'], members:['q']}[S.page] || [];
+  const selected = Object.fromEntries(keys.filter(key => params.has(key)).map(key => [key,params.get(key)]));
+  if (Object.keys(selected).length) { S.filters[S.page] = {...S.filters[S.page], ...selected}; S.pages[S.page]=0; }
   renderShell();
   const view = $('#view');
   const seq = ++routeSeq;

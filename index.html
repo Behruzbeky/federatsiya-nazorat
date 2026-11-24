@@ -63,7 +63,6 @@
 <main id="login" class="login" hidden>
   <section class="login-hero">
     <img src="assets/logo-256.webp" width="112" height="112" alt="OʻZHHQJF" class="hero-logo" decoding="async">
-    <p class="eyebrow" data-t="concept"></p>
     <h1>Federatsiya<br><span>Nazorat</span></h1>
     <p class="hero-org" data-t="org"></p>
     <p class="hero-tag" data-t="tagline"></p>
@@ -78,22 +77,11 @@
       <div class="step" data-step="1">
         <p class="muted small" data-t="loginHint"></p>
         <div class="roles" id="roleList"></div>
-        <label class="field"><span data-t="username"></span><input id="lgUser" value="demo.user" spellcheck="false"></label>
+        <label class="field"><span data-t="username"></span><input id="lgUser" value="local.user" spellcheck="false"></label>
         <label class="field"><span data-t="password"></span><input id="lgPass" type="password" value="••••••••••"></label>
-        <button class="btn primary block" type="submit"><span data-t="next"></span></button>
-      </div>
-      <div class="step" data-step="2" hidden>
-        <div class="otp-ic"></div>
-        <h3 data-t="otpTitle"></h3>
-        <p class="muted small" data-t="otpHint"></p>
-        <div class="otp" id="otp"></div>
-        <p class="err" id="otpErr" hidden></p>
         <button class="btn primary block" type="submit"><span data-t="signIn"></span></button>
-        <button class="btn ghost block" type="button" id="otpBack"><span data-t="back"></span></button>
       </div>
     </form>
-    <p class="secure" id="secureLine"></p>
-    <p class="disclaimer" data-t="disclaimer"></p>
   </section>
 </main>
 

@@ -1,9 +1,11 @@
+import { saveLocal } from './local-records.js';
 // Session state, role-based scope and derived metrics.
 import { REGIONS, SOCIETIES, GROUPS, MEMBERS, AGG, OBLIGATIONS, BANK, REGISTERS, EXPENSES, AUDIT, MONTHS, TODAY, byId, memberDebt, workdaysBetween } from './data.js';
 import { getLang } from './i18n.js';
 
 // perms: view, edit (enter financial data), approve, audit, admin
 export const ROLES = [
+  { id: 'overview', key: 'r_overview', scope: ['republic'], perms: ['view', 'edit', 'approve', 'audit', 'admin'], user: 'Local' },
   { id: 'head', key: 'r_head', scope: ['republic'], perms: ['view', 'approve'], user: 'B. Toshmatov' },
   { id: 'fin', key: 'r_fin', scope: ['republic'], perms: ['view', 'approve', 'edit'], user: 'A. Karimov' },
   { id: 'region', key: 'r_region', scope: ['region', 'R10'], perms: ['view', 'approve'], user: 'J. Nazarov' },
@@ -49,7 +51,7 @@ export const obligations = () => cached('o', () => OBLIGATIONS.filter((o) => {
   const soc = t === 'group' ? byId[id].society : id;
   return o.from === soc;
 }));
-export const bank = () => cached('b', () => BANK.filter((b) => { const t = scopeType(); return t === 'republic' || (t === 'region' ? b.region === scopeId() : b.society === (t === 'group' ? byId[scopeId()].society : scopeId())); }));
+export const bank = () => cached('b', () => BANK.filter((b) => { const t = scopeType(); return (!b.society && b.importedBy === S.role.id) || t === 'republic' || (t === 'region' ? b.region === scopeId() : b.society === (t === 'group' ? byId[scopeId()].society : scopeId())); }));
 export const groups = () => cached('g', () => GROUPS.filter((g) => inScope({ region: g.region, society: g.society, group: g.id, id: g.id })));
 export const expenses = () => cached('e', () => EXPENSES.filter((e) => inScope({ region: e.region, society: e.society, group: e.group })));
 export const registers = () => cached('r', () => REGISTERS.filter((r) => { const t = scopeType(); return t === 'republic' || (t === 'region' ? r.region === scopeId() : r.org === (t === 'group' ? byId[scopeId()].society : scopeId())); }));
@@ -116,5 +118,6 @@ export function ranking() {
 
 export function log(kind, text, obj, basis = '—') {
   AUDIT.unshift({ at: new Date(), user: `${S.role.user} (${S.role.id})`, kind, text, obj, basis, ip: '10.12.0.1' });
+  saveLocal(AUDIT[0]);
 }
 export const overdueDaysNow = (o) => workdaysBetween(o.dueDate, TODAY);

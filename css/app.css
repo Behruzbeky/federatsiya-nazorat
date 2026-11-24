@@ -37,9 +37,9 @@ small { font-size: .78em; color: var(--mute); font-weight: 500; }
 .bg { position: fixed; inset: 0; z-index: 0; overflow: hidden; pointer-events: none;
   background: radial-gradient(1200px 800px at 75% 30%, var(--bgA) 0%, transparent 60%), radial-gradient(900px 700px at 0% 100%, var(--bgB) 0%, transparent 60%), linear-gradient(180deg, var(--bg2), var(--bg)); }
 .glow { position: absolute; border-radius: 50%; filter: blur(80px); opacity: .5; }
-.g1 { width: 520px; height: 520px; left: 58%; top: 8%; background: #1d5fe0; opacity: calc(.32 * var(--glow-op)); }
-.g2 { width: 380px; height: 380px; left: 72%; top: -6%; background: #c81e2b; opacity: calc(.16 * var(--glow-op)); }
-.g3 { width: 600px; height: 600px; left: -10%; top: 60%; background: #1840a8; opacity: calc(.22 * var(--glow-op)); }
+.bg .g1 { width: 520px; height: 520px; left: 58%; top: 8%; background: #1d5fe0; opacity: calc(.32 * var(--glow-op)); }
+.bg .g2 { width: 380px; height: 380px; left: 72%; top: -6%; background: #c81e2b; opacity: calc(.16 * var(--glow-op)); }
+.bg .g3 { width: 600px; height: 600px; left: -10%; top: 60%; background: #1840a8; opacity: calc(.22 * var(--glow-op)); }
 .emblem { position: absolute; width: min(120vh, 1100px); right: -14vh; top: 50%; transform: translateY(-50%); opacity: var(--emblem-op);
   filter: drop-shadow(0 0 18px var(--emblem-glow)); transition: opacity .6s, width .6s, right .6s; }
 .emblem .arc-text { fill: var(--e2); opacity: .6; font: 600 15px/1 var(--font); letter-spacing: 6px; }

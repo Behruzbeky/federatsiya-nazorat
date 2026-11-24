@@ -1,7 +1,7 @@
 import { t, mon } from '../i18n.js';
-import { table, pill, esc, money, date, num, short, icon, drawer, downloadCSV, kpi, pct } from '../ui.js';
-import { members, S, orgName, regionName, scopeType, can } from '../store.js';
-import { REGIONS, memberDebt, memberRate, TARIFFS, byId, MONTHS } from '../data.js';
+import { table, pill, esc, money, date, num, short, icon, drawer, closeDrawer, toast, downloadCSV, kpi, pct } from '../ui.js';
+import { members, S, orgName, regionName, scopeType, groups, log, resetCache, can } from '../store.js';
+import { AGG, MEMBERS, TODAY, REGIONS, memberDebt, memberRate, TARIFFS, byId, MONTHS } from '../data.js';
 import { F, wire, opt, drillBar } from './_common.js';
 
 const ST = { active: 'active', suspended: 'suspended', transferred: 'transferred', left: 'leftM' };
@@ -34,7 +34,7 @@ export function render() {
     { label: t('paid'), cls: 'r', render: (m) => `${m.paid}/${m.due} <small>${t('months')}</small>` },
     { label: t('debtM'), cls: 'r', render: (m) => { const d = memberDebt(m); return d > 0 ? `<b style="color:#ff7b83">${num(d)}</b>` : '<span class="muted">0</span>'; } },
   ];
-  return `<div class="page-h"><div><h1>${t('members')}</h1><p>${t('demoNote')}</p></div>
+  return `<div class="page-h"><div><h1>${t('members')}</h1></div>
     <div class="card-a"><button class="btn" id="mExport">${icon('download', 15)} CSV</button>${can('edit') || can('approve') ? `<button class="btn primary" id="mAdd">${icon('plus', 15)} ${t('add')}</button>` : ''}</div></div>
     <div class="grid g4" style="margin-bottom:14px">
       ${kpi({ label: t('k_members'), value: num(all.length), sub: `${t('active')}: ${num(all.filter((m) => m.status === 'active').length)}`, ic: 'members', drill: 'members', d: { now: all.length, prev: prevAll } })}
@@ -77,12 +77,30 @@ export function mount(el, rerender) {
     ['ID', 'FISh', 'Hujjat', 'Hudud', 'Jamiyat', 'Guruh', 'Qabul', 'Holat', 'Imtiyoz', 'Toʻlangan oy', 'Qarz'],
     filtered.map((m) => [m.id, m.name, m.doc, regionName(m.region), byId[m.society].name, byId[m.group].n, date(m.joined), m.status, m.benefit || '', `${m.paid}/${m.due}`, memberDebt(m)])));
   const add = el.querySelector('#mAdd');
-  if (add) add.addEventListener('click', () => drawer(t('add'), `<p class="muted small">${t('demoNote')}</p>
-    <label class="field"><span>${t('name')}</span><input placeholder="Familiya Ism Otasining ismi"></label>
-    <label class="field"><span>${t('doc')}</span><input placeholder="A123456"></label>
-    <label class="field"><span>${t('order')}</span><input placeholder="№—B"></label>
-    <div class="note">${icon('file', 16)}<span>Qabul, koʻchirish, toʻxtatish va chiqish tasdiqlovchi hujjatga bogʻlanadi. Takroriy yozuvlar F.I.Sh. + hujjat raqami boʻyicha tekshiriladi.</span></div>
-    <button class="btn primary block" style="margin-top:14px" data-action="closeDrawer">${t('save')}</button>`));
+  if (add) add.onclick = () => {
+    const choices = groups();
+    drawer(t('add'), `<form id="newMember">
+      ${['name','doc','order'].map(k => `<label class="field"><span>${t(k)}</span><input name="${k}" maxlength="120" required></label>`).join('')}
+      <label class="field"><span>${t('group')}</span><select name="group">${choices.map(g => opt(g.id,orgName(g.id),'')).join('')}</select></label>
+      <button class="btn primary block">${t('save')}</button></form>`);
+    const form = document.querySelector('#newMember');
+    form.onsubmit = event => {
+      event.preventDefault();
+      const values = Object.fromEntries(new FormData(form));
+      for (const k of ['name','doc','order']) values[k] = values[k].trim();
+      if (!values.name || !values.doc || !values.order) return;
+      if (MEMBERS.some(m => m.doc.toLowerCase() === values.doc.toLowerCase())) { toast(t('duplicate'),'bad'); return; }
+      const group = choices.find(g => g.id === values.group);
+      if (!group) return;
+      const member = {...values, id: 'M-' + crypto.randomUUID(), society: group.society, region: group.region,
+        joined: new Date(TODAY), startM: MONTHS-1, paid: 0, due: 1, status:'active', benefit:'', phone:'—', ph:0.5};
+      MEMBERS.unshift(member);
+      AGG[member.society].charged[member.startM] += memberRate(member);
+      log('member', member.name, member.id, member.order);
+      S.filters.members = {q:member.doc}; S.pages.members=0;
+      resetCache(); closeDrawer(); rerender(); toast(t('saved'));
+    };
+  };
   const id = new URLSearchParams(location.hash.split('?')[1] || '').get('id');
   if (id) { const m = members().find((x) => x.id === id); if (m) open(m); }
 }

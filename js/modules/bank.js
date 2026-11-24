@@ -10,7 +10,7 @@ export function render() {
   const q = f.q.trim().toLowerCase();
   // scope = role + period/region/society filters; KPIs and the table use the same set, so totals always match
   const base = bank().filter((b) => (f.m === '' || b.month === +f.m) && (!f.region || b.region === f.region) && (!f.soc || b.society === f.soc));
-  rows = base.filter((b) => (f.st === 'all' || b.status === f.st) && (!q || b.id.toLowerCase().includes(q) || b.payer.toLowerCase().includes(q) || byId[b.society].name.toLowerCase().includes(q)));
+  rows = base.filter((b) => (f.st === 'all' || b.status === f.st) && (!q || b.id.toLowerCase().includes(q) || b.payer.toLowerCase().includes(q) || (byId[b.society]?.name || t("unclear")).toLowerCase().includes(q)));
   const sum = (st) => base.filter((b) => b.status === st).reduce((s, b) => s + b.amount, 0);
   const cnt = (st) => base.filter((b) => b.status === st).length;
   const period = f.m === '' ? t('ytd') : `${mon(+f.m)} 2026`;
@@ -20,20 +20,19 @@ export function render() {
   const cols = [
     { label: 'TXN', render: (b) => `<span class="mono">${esc(b.id)}</span>` },
     { label: t('date'), render: (b) => date(b.date) },
-    { label: t('payer'), cls: 'wrap', render: (b) => `${esc(b.payer)}<br><small>${esc(b.purpose)}</small>` },
-    { label: `${t('account')} / ${t('society')}`, render: (b) => `<span class="mono">${esc(b.account.slice(0, 5))}…${esc(b.account.slice(-4))}</span><br><small>${esc(byId[b.society].name)} · ${esc(regionName(b.region))}</small>` },
+    { label: t('payer'), cls: 'wrap', render: (b) => `${esc(b.payer)}<br><small>${esc(b.purpose)}${b.kind ? ' · ' + esc(t(b.kind)) : ''}</small>` },
+    { label: `${t('account')} / ${t('society')}`, render: (b) => `<span class="mono">${esc(b.account.slice(0, 5))}…${esc(b.account.slice(-4))}</span><br><small>${esc((byId[b.society]?.name || t("unclear")))} · ${esc(regionName(b.region))}</small>` },
     { label: t('amount'), cls: 'r', render: (b) => `<b>${num(b.amount)}</b>` },
     { label: t('status'), render: (b) => pill(b.status) + (b.dupOf ? `<br><small>= ${esc(b.dupOf)}</small>` : '') },
-    { label: '', cls: 'r', render: (b) => (b.status === 'unclear' && can('edit') ? `<button class="btn sm" data-assign="${esc(b.id)}">${t('assign')}</button>` : '') },
+    { label: '', cls: 'r', render: (b) => (b.status === 'unclear' && can('edit') ? `<button class="btn sm" data-assign="${esc(b.id)}">${t('assign')}</button>` : b.kind === 'memberDues' ? `<a class="btn sm" href="#/distribution?rule=R-5.9&ref=${encodeURIComponent(b.id)}">${t('distribution')}</a>` : '') },
   ];
   const keep = `m=${f.m}&region=${f.region}&soc=${f.soc}`;
-  return `<div class="page-h"><div><h1>${t('bank')}</h1><p>${t('bankOnly')}</p></div><div class="card-a"><button class="btn" id="bExport">${icon('download', 15)} CSV</button></div></div>
+  return `<div class="page-h"><div><h1>${t('bank')}</h1><p>${t('bankOnly')}</p></div><div class="card-a">${can("edit") ? `<button class="btn primary" id="chooseStatement">${icon("upload", 15)} ${t("uploadStatement")}</button>` : ""}<button class="btn" id="bExport">${icon('download', 15)} CSV</button></div></div>
     ${drillBar('bank')}
-    <div class="grid g4" style="margin-bottom:14px">
+    <div class="grid g3" style="margin-bottom:14px">
       ${kpi({ label: `${t('received')} · ${period}`, value: `${short(sum('matched'))} <small>${t('sum')}</small>`, sub: `${num(cnt('matched'))} TXN`, ic: 'bank', tone: 'ok', drill: `bank?st=matched&${keep}`, d: prevRc == null ? null : { now: sum('matched'), prev: prevRc } })}
       ${kpi({ label: t('unclear'), value: num(cnt('unclear')), sub: `${short(sum('unclear'))} ${t('sum')}`, ic: 'alert', tone: 'warn', drill: `bank?st=unclear&${keep}` })}
       ${kpi({ label: t('duplicate'), value: num(cnt('duplicate')), sub: `${short(sum('duplicate'))} ${t('sum')}`, ic: 'x', tone: 'bad', drill: `bank?st=duplicate&${keep}` })}
-      ${kpi({ label: t('k_discrep'), value: `0 <small>${t('sum')}</small>`, sub: t('check100'), ic: 'scale', tone: 'ok', drill: 'distribution' })}
     </div>
     <div class="grid g-main">
       <section class="card"><div class="toolbar">${segmented('bankSt', [['all', t('all')], ['matched', t('matched')], ['unclear', t('unclear')], ['duplicate', t('duplicate')]], f.st)}
@@ -52,12 +51,12 @@ export function render() {
 }
 
 // ; or , separated, double-quoted fields may contain separators and "" escapes
-function splitCSV(line) {
+function splitCSV(line, delimiter) {
   const out = []; let cur = '', q = false;
   for (let i = 0; i < line.length; i++) {
     const ch = line[i];
     if (q) { if (ch === '"' && line[i + 1] === '"') { cur += '"'; i++; } else if (ch === '"') q = false; else cur += ch; }
-    else if (ch === '"') q = true; else if (ch === ';' || ch === ',') { out.push(cur.trim()); cur = ''; } else cur += ch;
+    else if (ch === '"') q = true; else if (ch === delimiter) { out.push(cur.trim()); cur = ''; } else cur += ch;
   }
   out.push(cur.trim()); return out;
 }
@@ -67,19 +66,26 @@ function importCSV(text) {
   const byAcc = new Map(SOCIETIES.map((s) => [s.account, s]));
   let n = 0, d = 0, bad = 0;
   if (text.length > 5e6) { toast('CSV > 5 MB', 'bad'); return; }
+  const delimiter = text.split(/\r?\n/, 1)[0].includes(';') ? ';' : ',';
   text.split(/\r?\n/).slice(1, 20001).forEach((line) => {
-    const c = splitCSV(line);
-    if (c.length < 3 || !c[0]) return;
+    const c = splitCSV(line, delimiter);
+    if (!line.trim()) return;
+    if (c.length < 3 || !c[0]) { bad++; return; }
     let [id, dt, amt, payer = '—', acc = '', purpose = '—'] = c;
     // validate at the boundary: strict ids/accounts/amounts, clipped free text (also escaped on render)
     if (!/^[A-Za-z0-9_-]{1,40}$/.test(id) || (acc && !/^[A-Z0-9]{20}$/.test(acc)) || !/^[\d\s.,]+$/.test(amt) || !/^[\d.-]{8,10}$/.test(dt)) { bad++; return; }
     payer = payer.slice(0, 200); purpose = purpose.slice(0, 200);
-    const soc = byAcc.get(acc) || societies()[0];
+    const soc = byAcc.get(acc);
+    if (soc && !societies().includes(soc)) { bad++; return; }
+    if (known.has(id)) { d++; return; }
+    const amount = Number(amt.replace(/\s/g, '').replace(',', '.'));
+    if (!Number.isFinite(amount) || amount <= 0) { bad++; return; }
     const [dd, mm, yy] = dt.includes('.') ? dt.split('.') : [dt.slice(8, 10), dt.slice(5, 7), dt.slice(0, 4)];
     const when = new Date(+yy || YEAR, (+mm || 10) - 1, +dd || 1);
-    const row = { id, date: when, month: Math.min(MONTHS - 1, Math.max(0, when.getMonth())), amount: Math.round(+amt.replace(/\s/g, '')) || 0, payer, account: acc || soc.account,
-      society: soc.id, region: soc.region, purpose, status: known.has(id) ? 'duplicate' : byAcc.has(acc) ? 'matched' : 'unclear' };
-    if (known.has(id)) { row.dupOf = id; d++; } else n++;
+    if (+yy !== YEAR || when.getMonth() !== +mm - 1 || when.getDate() !== +dd || +mm > MONTHS) { bad++; return; }
+    const row = { id, date: when, month: Math.min(MONTHS - 1, Math.max(0, when.getMonth())), amount: amount, payer, account: acc,
+      society: soc?.id || '', region: soc?.region || '', importedBy: S.role.id, purpose, status: 'unclear' };
+    n++;
     known.add(id); BANK.unshift(row);
   });
   log('import', `Bank koʻchirmasi yuklandi: ${n} ta, takroriy ${d}, rad etilgan ${bad}`, 'CSV');
@@ -89,34 +95,38 @@ function importCSV(text) {
 export function mount(el, rerender) {
   wire(el, 'bank', rerender, ({ name, value }) => { if (name === 'bankSt') { F('bank').st = value; S.pages.bank = 0; rerender(); } });
   el.querySelector('#bExport').addEventListener('click', () => downloadCSV('bank-tushumlari.csv', ['TXN', 'Sana', 'Toʻlovchi', 'Hisob', 'Jamiyat', 'Summa', 'Holat'],
-    rows.map((b) => [b.id, date(b.date), b.payer, b.account, byId[b.society].name, b.amount, b.status])));
+    rows.map((b) => [b.id, date(b.date), b.payer, b.account, (byId[b.society]?.name || t("unclear")), b.amount, b.status])));
   el.addEventListener('click', (e) => {
     const a = e.target.closest('[data-assign]'); if (!a) return;
-    const b = BANK.find((x) => x.id === a.dataset.assign);
+    const b = bank().find((x) => x.id === a.dataset.assign && x.status === 'unclear');
     drawer(`${t('assign')} · ${b.id}`, `<dl class="kv"><dt>${t('payer')}</dt><dd>${esc(b.payer)}</dd><dt>${t('amount')}</dt><dd>${num(b.amount)} ${t('sum')}</dd><dt>${t('purpose')}</dt><dd>${esc(b.purpose)}</dd></dl>
       <label class="field"><span>${t('society')}</span><select id="asSoc">${societies().map((s) => opt(s.id, `${s.name} — ${regionName(s.region)}`, b.society)).join('')}</select></label>
-      <label class="field"><span>${t('basis')}</span><input id="asBasis" placeholder="Toʻlovchi bilan aniqlashtirildi, xat №…"></label>
+      <label class="field"><span>${t("kind")}</span><select id="receiptKind" required><option value="">—</option>${["memberDues","sponsor","grant","aid","loanAid","otherReceipt"].map(k => opt(k,t(k),"")).join("")}</select></label><label class="field"><span>${t('basis')}</span><input id="asBasis" placeholder="Toʻlovchi bilan aniqlashtirildi, xat №…"></label>
       <button class="btn primary block" id="asOk">${icon('check', 16)} ${t('save')}</button>`);
     document.getElementById('asOk').onclick = () => {
+      const field = document.getElementById('receiptKind');
+      if (!field.reportValidity()) return;
+      b.kind = field.value;
       b.society = document.getElementById('asSoc').value; b.region = byId[b.society].region; b.status = 'matched';
-      AGG[b.society].received[b.month ?? MONTHS - 1] += b.amount;
+      if (b.kind === 'memberDues') AGG[b.society].received[b.month ?? MONTHS - 1] += b.amount;
       log('confirm', 'Tushum aʼzo/jamiyatga biriktirildi', b.id, document.getElementById('asBasis').value || '—');
       resetCache(); closeDrawer(); toast(t('actionLogged')); rerender();
     };
   });
   const csv = el.querySelector('#csv');
   if (csv) {
+    el.querySelector('#chooseStatement').onclick = () => csv.click();
     const drop = el.querySelector('#drop');
     csv.addEventListener('change', () => { const f = csv.files[0]; if (f) f.text().then((x) => { importCSV(x); rerender(); }); });
     drop.addEventListener('dragover', (e) => { e.preventDefault(); drop.classList.add('over'); });
     drop.addEventListener('dragleave', () => drop.classList.remove('over'));
     drop.addEventListener('drop', (e) => { e.preventDefault(); const f = e.dataTransfer.files[0]; if (f) f.text().then((x) => { importCSV(x); rerender(); }); });
-    el.querySelector('#sample').addEventListener('click', () => {
-      const s = societies()[0]; const dup = BANK.find((b) => b.status === 'matched');
-      downloadCSV('namuna-kochirma.csv', ['id', 'sana', 'summa', 'toʻlovchi', 'hisob', 'maqsad'], [
-        ['TXN70000001', '28.10.2026', '240000', `${s.name} tayanch guruhi`, s.account, 'Aʼzolik badali, oktyabr'],
-        ['TXN70000002', '29.10.2026', '36000', 'Jismoniy shaxs', '00000000000000000000', 'badal'],
-        [dup.id, date(dup.date), String(dup.amount), dup.payer, dup.account, dup.purpose]]);
-    });
+    el.querySelector('#sample').onclick = () => {
+      const society = societies()[0];
+      downloadCSV('bank-example.csv', ['id','sana','summa','payer','account','purpose'], [
+        ['SHOW-1124-01','24.11.2026','108800','Korxona',society.account,'Aʼzolik badali'],
+        ['SHOW-1124-02','24.11.2026','500000','Homiy',society.account,'Homiylik']
+      ]);
+    };
   }
 }

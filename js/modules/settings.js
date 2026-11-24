@@ -24,11 +24,11 @@ export function render() {
     ${RULES.map((r) => `<tr><td class="mono">${esc(r.id)}</td><td class="mono">${esc(r.ver)}</td><td>${esc(r.basis)}</td><td>${r.from || '—'} → …</td><td>${r.parts ? r.parts.map((p) => `${p[1]}`).join('/') : r.blocked === 'redistribution' ? '⛔' : '∅'}</td></tr>`).join('')}</tbody></table></div>
     <div class="note">${icon('lock', 16)}<span>Yangi versiya faqat kuchga kirgan sanadan qoʻllaniladi; oʻtgan davr hisob-kitoblari oʻzgarmaydi. Oʻzgartirish ikki bosqichli tasdiqdan oʻtadi.</span></div>`);
   const tariffs = card(t('tariffsTitle'), `<div class="tbl-wrap"><table class="tbl"><tbody>${TARIFFS.map((x) => `<tr><td class="mono">${esc(x.id)}</td><td>${esc(x.from)} → ${esc(x.to || '…')}</td><td class="r">${num(x.monthly)}</td><td class="r">${num(x.entry)}</td><td>${esc(x.decision)}</td></tr>`).join('')}</tbody></table></div>
-    <div class="note warn">${icon('alert', 16)}<span>${t('demoNote')}</span></div>`);
+    `);
   const roles = card(t('rolesTitle'), `<div class="tbl-wrap"><table class="tbl"><thead><tr><th>${t('role')}</th>${PERMS.map((p) => `<th class="perm">${esc(t(PL[p]))}</th>`).join('')}</tr></thead><tbody>
     ${ROLES.map((r) => `<tr><td>${esc(t(r.key))}</td>${PERMS.map((p) => `<td class="perm">${r.perms.includes(p) ? '<span class="y">●</span>' : '<span class="n">○</span>'}</td>`).join('')}</tr>`).join('')}</tbody></table></div>
     <div class="note">${icon('audit', 16)}<span>Minimal zarur kirish tamoyili. Administrator moliyaviy tasdiqlash huquqiga ega emas. ${t('sod')}.</span></div>`);
   const cal = card(`${t('calendar')} · ${mon(10)} ${YEAR}`, calendar(10));
-  return `<div class="page-h"><div><h1>${t('settings')}</h1><p>${t('demoNote')}</p></div></div>
+  return `<div class="page-h"><div><h1>${t('settings')}</h1></div></div>
     <div class="grid g2" style="margin-bottom:14px">${rules}${roles}</div><div class="grid g2">${tariffs}${cal}</div>`;
 }
