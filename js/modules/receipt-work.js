@@ -1,0 +1,87 @@
+import { t } from '../i18n.js';
+import { drawer, closeDrawer, esc, num, toast } from '../ui.js';
+import { bank, members, societies, S, log, resetCache, can } from '../store.js';
+import { AGG, OBLIGATIONS, MEMBERS, byId } from '../data.js';
+import { allocations, isClosed } from '../local-records.js';
+import { opt } from './_common.js';
+
+const categories = ['memberDues','sponsor','grant','aid','loanAid','otherReceipt'];
+const balance = r => Math.round((r.amount - (r.payroll || []).reduce((s,l)=>s+l.amount,0))*100)/100;
+export function receiptActions(r) {
+  if (!can('edit') || !r.kind || r.status !== 'matched' || isClosed(r.society,r.month)) return '';
+  return (r.kind === 'memberDues' ? '<button class="btn sm" data-pay="'+esc(r.id)+'">'+t('payroll')+'</button>' : '') +
+    '<button class="btn sm" data-fix="'+esc(r.id)+'">'+t('correct')+'</button>';
+}
+
+function payroll(r, rerender) {
+  const selected = members().filter(m=>m.society === r.society);
+  const period = r.date.getFullYear()+'-'+String(r.month+1).padStart(2,'0');
+  const lines = r.payroll || [];
+  drawer(t('payroll')+' · '+r.id,`<p>${esc(r.payer)} · ${period} · ${num(r.amount)} ${t('sum')}</p>
+    <p><strong>${t('unassigned')}: ${num(balance(r))}</strong></p>
+    <ul>${lines.map(l=>'<li>'+esc(l.card)+' · '+esc(l.name)+' · '+num(l.amount)+' · '+esc(l.period)+' · '+esc(l.consent)+' ('+esc(l.from)+' – '+esc(l.to||'…')+') <button class="btn sm" data-remove="'+esc(l.member)+'" data-period="'+esc(l.period)+'">'+t('removeLine')+'</button></li>').join('')}</ul>
+    <form id="payrollLine"><label class="field">${t('cardNo')}<input name="card" list="payrollMembers" required><datalist id="payrollMembers">${selected.map(m=>'<option value="'+esc(m.cardNo)+'">'+esc(m.name)+'</option>').join('')}</datalist></label>
+    <label class="field">${t('period')}<input type="month" name="period" value="${period}" required></label>
+    <label class="field">${t('amount')}<input name="amount" type="number" step="0.01" min="0.01" max="${balance(r)}" required></label>
+    <label class="field">${t('consent')}<input name="consent" required maxlength="160"></label>
+    <label class="field">${t('validFrom')}<input name="from" type="date" required></label>
+    <label class="field">${t('validTo')}<input name="to" type="date"></label>
+    <button class="btn primary" ${balance(r)<=0?'disabled':''}>${t('add')}</button></form>`);
+  document.querySelectorAll('.dr-body [data-remove]').forEach(button=>button.onclick=()=>{
+    const index=lines.findIndex(l=>l.member===button.dataset.remove && l.period===button.dataset.period);
+    if(index<0 || isClosed(r.society,r.month))return;
+    const reason=window.prompt(t('reason'))?.trim();if(!reason)return;
+    const [line]=lines.splice(index,1), m=MEMBERS.find(m=>m.id===line.member);
+    if(m)m.payrollCredit=Math.max(0,Math.round(((m.payrollCredit||0)-line.amount)*100)/100);
+    (r.payrollHistory ||= []).push({line,reason,user:S.role.user,at:new Date()});
+    log('register',t('removeLine'),r.id,line.card+' · '+line.amount+' · '+reason);
+    resetCache();rerender();payroll(r,rerender);
+  });
+  const form=document.querySelector('#payrollLine');
+  form.onsubmit=e=>{
+    e.preventDefault();
+    const f=Object.fromEntries(new FormData(form)), m=selected.find(m=>m.cardNo===f.card.trim().toUpperCase());
+    const amount=Number(f.amount);
+    if (!m || !f.consent.trim() || amount<=0 || amount>balance(r) || f.from.slice(0,7)>f.period || (f.to && (f.to<f.from || f.to.slice(0,7)<f.period)) || lines.some(l=>l.member===m.id && l.period===f.period)) {toast(t('invalidRow'),'bad');return;}
+    const entry={member:m.id,card:m.cardNo,name:m.name,amount,period:f.period,consent:f.consent.trim(),from:f.from,to:f.to};
+    (r.payroll ||= []).push(entry);
+    m.payrollCredit=Math.round(((m.payrollCredit||0)+amount)*100)/100;
+    log('register',t('payroll'),r.id,m.cardNo+' · '+amount+' · '+entry.consent);
+    resetCache();rerender();payroll(r,rerender);
+  };
+}
+
+function correction(r, rerender) {
+  const a=allocations.find(a=>a.ref===r.id && !a.voided);
+  const obligations=a ? OBLIGATIONS.filter(o=>o.allocationId===a.id || (!o.allocationId && a.id===r.id && ['region','center'].some(k=>o.id===r.id+'-'+k))) : [];
+  drawer(t('correct')+' · '+r.id,`<p>${esc(r.payer)} · ${num(r.amount)} · ${esc(t(r.kind))}</p>
+    <p>${t('reversalHint')} ${t('paid')}: ${num(obligations.reduce((s,o)=>s+o.paid,0))}</p>
+    <form id="fixReceipt"><label class="field">${t('society')}<select name="society">${societies().map(s=>opt(s.id,s.name,r.society)).join('')}</select></label>
+    <label class="field">${t('kind')}<select name="kind">${categories.map(k=>opt(k,t(k),r.kind)).join('')}</select></label>
+    <label class="field">${t('reason')}<input name="reason" required maxlength="200"></label><button class="btn primary">${t('save')}</button></form>
+    <ul>${(r.corrections||[]).map(c=>'<li>'+esc(c.at.toLocaleDateString())+' · '+esc(c.user)+' · '+esc(c.reason)+'</li>').join('')}</ul>`);
+  document.querySelector('#fixReceipt').onsubmit=e=>{
+    e.preventDefault(); const f=Object.fromEntries(new FormData(e.currentTarget));
+    if (!f.reason.trim() || (r.society===f.society && r.kind===f.kind)) return;
+    if(isClosed(f.society,r.month)||isClosed(r.society,r.month)){toast(t('periodLocked'),'bad');return;}
+    const old={society:r.society,kind:r.kind,payroll:r.payroll||[]};
+    for(const l of old.payroll){const m=MEMBERS.find(m=>m.id===l.member);if(m)m.payrollCredit=Math.max(0,Math.round(((m.payrollCredit||0)-l.amount)*100)/100);}
+    r.payroll=[];
+    if(a){a.voided=true; a.voidReason=f.reason; for(const o of obligations){o.originalAmount=o.amount;o.amount=0;o.status=o.paid?'credit':'voided';o.overdueDays=0;}}
+    if(r.kind==='memberDues') AGG[r.society].received[r.month]-=r.amount;
+    r.society=f.society;r.region=byId[f.society].region;r.kind=f.kind;
+    if(r.kind==='memberDues') AGG[r.society].received[r.month]+=r.amount;
+    (r.corrections ||= []).push({at:new Date(),user:S.role.user,reason:f.reason,old,society:r.society,kind:r.kind});
+    log('confirm',t('correct')+' · '+t(old.kind)+' → '+t(r.kind),r.id,old.society+' → '+r.society+' · '+f.reason);
+    resetCache();closeDrawer();rerender();
+  };
+}
+
+export function mountReceiptActions(el,rerender) {
+  el.addEventListener('click',e=>{
+    const b=e.target.closest('[data-pay],[data-fix]');if(!b || !can('edit')) return;
+    const r=bank().find(r=>r.id===(b.dataset.pay||b.dataset.fix) && r.status==='matched');
+    if(!r || isClosed(r.society,r.month))return;
+    if(b.dataset.pay) payroll(r,rerender);else correction(r,rerender);
+  });
+}

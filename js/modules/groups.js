@@ -1,6 +1,7 @@
+import { allocations } from '../local-records.js';
 import { t } from '../i18n.js';
 import { table, esc, num, short, kpi, date, icon, drawer, pill, bar, pct, downloadCSV } from '../ui.js';
-import { groups, members, expenses, S, orgName, regionName } from '../store.js';
+import { groups, societies, members, expenses, S, orgName, regionName } from '../store.js';
 import { memberRate, memberDebt, byId } from '../data.js';
 import { wire, F, drillBar } from './_common.js';
 
@@ -12,7 +13,7 @@ function build() {
   for (const e of expenses()) { ex[e.group] = (ex[e.group] || 0) + e.amount; if (e.doc) exDoc[e.group] = (exDoc[e.group] || 0) + e.amount; }
   rows = groups().map((g) => {
     const alloc = Math.floor((fees[g.id] || 0) * 0.1);
-    const spent = Math.min(ex[g.id] || 0, alloc);
+    const spent = ex[g.id] || 0;
     return { g, n: cnt[g.id] || 0, fees: fees[g.id] || 0, alloc, spent, bal: alloc - spent, docs: (exDoc[g.id] || 0) / ((ex[g.id] || 0) || 1) };
   });
 }
@@ -33,7 +34,7 @@ export function render() {
     { label: t('balance'), cls: 'r', render: (r) => num(r.bal) },
     { label: t('k_docs'), render: (r) => `<div style="display:grid;grid-template-columns:80px 40px;gap:8px;align-items:center">${bar(r.docs, r.docs < 0.8 ? 'red' : 'ok')}<b>${pct(r.docs, 0)}</b></div>` },
   ];
-  return `<div class="page-h"><div><h1>${t('groups')}</h1><p>10% · ${t('to_groups')} — ${t('society').toLowerCase()} hisob raqami orqali</p></div>
+  return `<div class="page-h"><div><h1>${t('groups')}</h1><p>${t('groupShare')} · ${t('to_groups')} — ${t('society').toLowerCase()} hisob raqami orqali</p></div>
     <div class="card-a"><button class="btn" id="gExport">${icon('download', 15)} CSV</button></div></div>
     <div class="grid g4" style="margin-bottom:14px">
       ${kpi({ label: t('allocated'), value: `${short(tot.a)} <small>${t('sum')}</small>`, sub: `${num(rows.length)} ${t('group').toLowerCase()}`, ic: 'groups' })}
@@ -41,6 +42,7 @@ export function render() {
       ${kpi({ label: t('balance'), value: `${short(tot.b)} <small>${t('sum')}</small>`, sub: t('ytd'), ic: 'bank', tone: 'ok' })}
       ${kpi({ label: t('noDoc'), value: num(noDoc.length), sub: `${short(noDoc.reduce((s, e) => s + e.amount, 0))} ${t('sum')}`, ic: 'file', tone: 'bad', drill: 'groups?nodoc=1' })}
     </div>
+    ${allocations.some(a => societies().some(s => s.id === a.society)) ? `<section class="card"><h3>${t('distribution')} · ${t('to_groups')}</h3><div class="tbl-wrap"><table class="tbl"><thead><tr><th>TXN</th><th>${t('society')}</th><th>%</th><th>${t('allocated')}</th></tr></thead><tbody>${allocations.filter(a => !a.voided && societies().some(s => s.id === a.society)).map(a => { const part=a.rows.find(r=>r.to==='groups'); return `<tr><td>${esc(a.ref)}</td><td>${esc(orgName(a.society))}</td><td>${esc(String(part.pct))}%</td><td>${num(part.sum)}</td></tr>`; }).join('')}</tbody></table></div></section>` : ''}
     ${drillBar('groups')}<section class="card">${table(shown, cols, { page: S.pages.groups || 0, id: 'groups', size: 20 })}</section>`;
 }
 
@@ -57,8 +59,8 @@ export function mount(el, rerender) {
       <h4 style="margin:4px 0 8px">${t('expenses')}</h4>
       <div class="tbl-wrap" style="margin-bottom:16px"><table class="tbl"><tbody>${ex.map((x) => `<tr><td class="wrap">${esc(x.title)}<br><small>${date(x.date)}</small></td><td class="r">${num(x.amount)}</td><td>${x.doc ? pill('withDoc', x.doc) : pill('noDoc')}</td></tr>`).join('')}</tbody></table></div>
       <h4 style="margin:4px 0 8px">${t('membersN')} (${r.n})</h4>
-      <div class="tbl-wrap"><table class="tbl"><tbody>${ms.map((m) => `<tr><td>${esc(m.name)}<br><small class="mono">${esc(m.id)}</small></td><td class="r">${m.paid}/${m.due}</td><td class="r">${memberDebt(m) ? `<span style="color:var(--bad-t)">${num(memberDebt(m))}</span>` : '✓'}</td></tr>`).join('')}</tbody></table></div>`);
+      <div class="tbl-wrap"><table class="tbl"><tbody>${ms.map((m) => `<tr><td>${esc(m.name)}<br><small class="mono">${esc(m.cardNo)}</small></td><td class="r">${m.paid}/${m.due}</td><td class="r">${memberDebt(m) ? `<span style="color:var(--bad-t)">${num(memberDebt(m))}</span>` : '✓'}</td></tr>`).join('')}</tbody></table></div>`);
   });
-  el.querySelector('#gExport').addEventListener('click', () => downloadCSV('tayanch-guruhlar.csv', ['Guruh', 'Hudud', 'Rahbar', 'Aʼzolar', 'Badallar', 'Ajratilgan 10%', 'Sarflangan', 'Qoldiq'],
+  el.querySelector('#gExport').addEventListener('click', () => downloadCSV('tayanch-guruhlar.csv', ['Guruh', 'Hudud', 'Rahbar', 'Aʼzolar', 'Badallar', 'Ajratilgan', 'Sarflangan', 'Qoldiq'],
     rows.map((r) => [orgName(r.g.id), regionName(r.g.region), r.g.head, r.n, Math.round(r.fees), r.alloc, r.spent, r.bal])));
 }

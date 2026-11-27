@@ -48,7 +48,7 @@ const P = {
   moon: '<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>',
 };
 export const themeBtn = () => `<button type="button" class="icon-btn theme-btn" data-action="theme" aria-label="theme"><span class="sun">${icon('sun', 17)}</span><span class="moon">${icon('moon', 17)}</span></button>`;
-export const icon = (n, s = 18) => `<svg class="ic" width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${P[n] || ''}</svg>`;
+export const icon = (n, s = 18) => `<svg class="ic" width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${P[n] || (n==='reconciliation' ? P.reports : n==='contacts' ? P.members : '')}</svg>`;
 
 const TONE = { done: 'ok', matched: 'ok', active: 'ok', onTime: 'ok', closed: 'ok', withDoc: 'ok',
   doneLate: 'warn', partial: 'warn', ordered: 'info', pending: 'mute', unclear: 'warn', suspended: 'warn', late: 'warn', open: 'warn',

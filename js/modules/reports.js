@@ -1,6 +1,6 @@
 import { t, mon } from '../i18n.js';
 import { table, pill, esc, icon, date, downloadCSV, pct, toast } from '../ui.js';
-import { registers, members, metrics, bank, obligations, societies, groups, S, orgName, regionName } from '../store.js';
+import { registers, members, metrics, reconciliationRows, obligations, societies, groups, S, orgName, regionName } from '../store.js';
 import { AGG, MONTHS, memberDebt, byId } from '../data.js';
 import { F, wire, opt } from './_common.js';
 
@@ -9,15 +9,14 @@ const REPORTS = [
 ];
 function exportReport(k) {
   const m = metrics();
-  if (k === 'rep_registry') return downloadCSV('reyestr.csv', ['ID', 'FISh', 'Jamiyat', 'Holat', 'Qarz'], members().map((x) => [x.id, x.name, byId[x.society].name, x.status, memberDebt(x)]));
+  if (k === 'rep_registry') return downloadCSV('reyestr.csv', [t('cardNo'), 'FISh', 'Jamiyat', 'Holat', 'Qarz'], members().map((x) => [x.cardNo, x.name, byId[x.society].name, x.status, memberDebt(x)]));
   if (k === 'rep_transfers') return downloadCSV('ajratmalar.csv', ['ID', 'Davr', 'Kimdan', 'Kimga', 'Summa', 'Toʻlangan', 'Holat'], obligations().map((o) => [o.id, mon(o.month), orgName(o.from), orgName(o.to), o.amount, o.paid, o.status]));
-  const receipts = bank().filter(row => row.status === 'matched' && (!row.kind || row.kind === 'memberDues'));
-  const difference = societies().reduce((sum, society) => sum + Math.abs(AGG[society.id].received.reduce((a,b)=>a+b,0) - receipts.filter(r=>r.society===society.id).reduce((a,r)=>a+r.amount,0)),0);
-  if (k === 'rep_kpi') return downloadCSV('kpi.csv', ['Koʻrsatkich', 'Qiymat'], [[t('k_collect'), pct(m.collect)], [t('k_timely'), pct(m.timely)], [t('k_debt'), Math.round(m.debt)], [t('k_discrep'), difference], [t('k_registers'), pct(m.registers)], [t('k_docs'), pct(m.docs)]]);
+  if (k === 'rep_recon') return downloadCSV('solishtirma.csv', [t('society'), t('period'), t('registers'), t('bank'), t('k_discrep')], reconciliationRows().map(row => [row.society.name, mon(row.month), row.register, row.statement, row.difference]));
+  if (k === 'rep_kpi') return downloadCSV('kpi.csv', ['Koʻrsatkich', 'Qiymat'], [[t('k_collect'), pct(m.collect)], [t('k_timely'), pct(m.timely)], [t('k_debt'), Math.round(m.debt)], [t('k_discrep'), reconciliationRows().reduce((sum,row)=>sum+Math.abs(row.difference),0)], [t('k_registers'), pct(m.registers)], [t('k_docs'), pct(m.docs)]]);
   if (k === 'rep_groups') return downloadCSV('guruhlar.csv', ['Guruh', 'Rahbar'], groups().map((g) => [orgName(g.id), g.head]));
   // monthly + reconciliation: per society, per month
   const hdr = ['Jamiyat', 'Hudud', ...Array.from({ length: MONTHS }, (_, i) => mon(i)), 'Jami'];
-  return downloadCSV(k === 'rep_recon' ? 'solishtirma.csv' : 'oylik-hisobot.csv', hdr, societies().map((s) => [s.name, regionName(s.region), ...AGG[s.id].received.map(Math.round), Math.round(AGG[s.id].received.reduce((a, b) => a + b, 0))]));
+  return downloadCSV('oylik-hisobot.csv', hdr, societies().map((s) => [s.name, regionName(s.region), ...AGG[s.id].received.map(Math.round), Math.round(AGG[s.id].received.reduce((a, b) => a + b, 0))]));
 }
 
 let rows = [];

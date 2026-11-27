@@ -89,7 +89,7 @@ window.addEventListener('resize', () => { clearTimeout(rz); rz = setTimeout(() =
 
 /** Glass capsule bars. items: [{ id, label, v (0..1 of max), text, tone }] */
 export function capsules(items) {
-  return `<div class="caps">${items.map((it, k) => `<div class="cap ${it.tone || ''}" data-cap="${esc(it.id)}" style="--h:${(Math.max(0.04, it.v) * 100).toFixed(1)}%;--k:${k}"><b>${esc(it.text)}</b><i></i><em>${esc(it.label)}</em></div>`).join('')}</div>`;
+  return `<div class="caps">${items.map((it, k) => `<div class="cap ${it.tone || ''}" data-cap="${esc(it.id)}" style="--h:${(Math.max(0.04, it.v) * 100).toFixed(1)}%;--k:${k}"><b>${esc(it.text)}</b><i></i><em title="${esc(it.name)}"><span>${esc(it.name)}</span><abbr>${esc(it.label)}</abbr></em></div>`).join('')}</div>`;
 }
 export function updateCapsule(root, id, v, text) {
   const el = root.querySelector(`[data-cap="${CSS.escape(id)}"]`); if (!el) return;

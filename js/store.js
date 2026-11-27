@@ -56,6 +56,22 @@ export const groups = () => cached('g', () => GROUPS.filter((g) => inScope({ reg
 export const expenses = () => cached('e', () => EXPENSES.filter((e) => inScope({ region: e.region, society: e.society, group: e.group })));
 export const registers = () => cached('r', () => REGISTERS.filter((r) => { const t = scopeType(); return t === 'republic' || (t === 'region' ? r.region === scopeId() : r.org === (t === 'group' ? byId[scopeId()].society : scopeId())); }));
 
+/** Compare confirmed member dues with the register for each society and month. */
+export function reconciliationRows() {
+  return cached('reconciliation', () => {
+    const amounts = new Map();
+    for (const row of bank()) {
+      if (row.status !== 'matched' || (row.kind && row.kind !== 'memberDues')) continue;
+      const key = row.society + ':' + row.month;
+      amounts.set(key, (amounts.get(key) || 0) + row.amount);
+    }
+    return societies().flatMap(s => AGG[s.id].received.map((register, month) => {
+      const statement = amounts.get(s.id + ':' + month) || 0;
+      return { society:s, month, register, statement, difference:Math.round((statement-register)*100)/100 };
+    }));
+  });
+}
+
 /** Monthly charged/received series for the current scope. */
 export function series() {
   return cached('series', () => {

@@ -4,7 +4,7 @@ import { icon, esc, segmented, syncSegments, closeDrawer, themeBtn } from './ui.
 import { S, ROLES, metrics, bank, members, societies, resetCache, log, orgName, regionName } from './store.js';
 
 const $ = (s) => document.querySelector(s);
-const NAV = ['dashboard', 'members', 'fees', 'bank', 'distribution', 'transfers', 'groups', 'reports', 'alerts', 'audit', 'settings'];
+const NAV = ['dashboard', 'members', 'fees', 'bank', 'distribution', 'transfers', 'groups', 'contacts', 'reconciliation', 'reports', 'alerts', 'audit', 'settings'];
 const modules = {};
 const load = (name) => modules[name] || (modules[name] = import(`./modules/${name}.js`));
 
@@ -69,12 +69,13 @@ function renderShell() {
 let routeSeq = 0;
 async function route() {
   if (!S.role) return;
+  closeDrawer();
   const name = (location.hash.replace('#/', '') || 'dashboard').split('?')[0];
   S.page = NAV.includes(name) ? name : 'dashboard';
   const params = new URLSearchParams(location.hash.split('?')[1] || '');
-  const keys = {distribution:['ref','rule'], transfers:['st','q'], members:['q']}[S.page] || [];
+  const keys = {distribution:['ref','rule'], transfers:['st','q','soc','m'], bank:['soc','m','q','st'], members:['q'], contacts:['soc']}[S.page] || [];
   const selected = Object.fromEntries(keys.filter(key => params.has(key)).map(key => [key,params.get(key)]));
-  if (Object.keys(selected).length) { S.filters[S.page] = {...S.filters[S.page], ...selected}; S.pages[S.page]=0; }
+  if (Object.keys(selected).length) { S.filters[S.page] = selected; S.pages[S.page]=0; }
   renderShell();
   const view = $('#view');
   const seq = ++routeSeq;
@@ -90,7 +91,9 @@ async function route() {
   const page = view.firstElementChild; setTimeout(() => page.classList.add('in'), 1100);
 }
 async function rerender() {
+  const seq = routeSeq;
   const mod = await load(S.page);
+  if (!S.role || seq !== routeSeq) return;
   const view = $('#view');
   view.innerHTML = `<div class="page settled">${mod.render()}</div>`; // no entrance replay on filter/page changes
   if (mod.mount) mod.mount(view.firstElementChild, rerender);
@@ -103,15 +106,20 @@ function search(q) {
   if (q.length < 2) { box.hidden = true; return; }
   const res = [];
   // results are limited to the signed-in role's scope
-  for (const m of members()) { if (res.length >= 6) break; if (m.name.toLowerCase().includes(q) || m.id.toLowerCase().includes(q)) res.push({ l: m.name, s: m.id, go: `#/members?id=${m.id}` }); }
-  for (const s of societies()) { if (res.length >= 10) break; if (s.name.toLowerCase().includes(q)) res.push({ l: s.name, s: regionName(s.region), go: '#/transfers' }); }
-  for (const b of bank()) { if (res.length >= 13) break; if (b.id.toLowerCase().includes(q)) res.push({ l: b.id, s: b.payer, go: '#/bank' }); }
+  for (const m of members()) { if (res.length >= 6) break; if (m.name.toLowerCase().includes(q) || m.cardNo.toLowerCase().includes(q) || m.id.toLowerCase().includes(q)) res.push({ l: m.name, s: m.cardNo, go: `#/members?id=${m.id}` }); }
+  for (const s of societies()) { if (res.length >= 10) break; if (s.name.toLowerCase().includes(q)) res.push({ l: s.name, s: regionName(s.region), go: `#/contacts?soc=${encodeURIComponent(s.id)}` }); }
+  for (const b of bank()) { if (res.length >= 13) break; if (b.id.toLowerCase().includes(q)) res.push({ l: b.id, s: b.payer, go: `#/bank?q=${encodeURIComponent(b.id)}` }); }
   box.innerHTML = res.length ? res.map((r, i) => `<a data-go="${esc(r.go)}" class="${i ? '' : 'hl'}">${esc(r.l)}<small>${esc(r.s)}</small></a>`).join('') : `<a>${esc(t('noData'))}</a>`;
   box.hidden = false;
 }
 
 /* ---------------- Events ---------------- */
 function wire() {
+  // Check the panel before page handlers can open it or replace its contents.
+  document.addEventListener('click', (event) => {
+    const panel = document.getElementById('drawer');
+    if (panel.classList.contains('open') && !event.composedPath().includes(panel)) closeDrawer();
+  }, true);
   document.addEventListener('click', (e) => {
     const seg = e.target.closest('[data-seg-v]');
     if (seg) {
@@ -147,7 +155,6 @@ function wire() {
     }
     const go = e.target.closest('[data-go]');
     if (go) { location.hash = go.dataset.go; $('#qr').hidden = true; $('#q').value = ''; return; }
-    if (!e.target.closest('#drawer') && !e.target.closest('[data-open]') && !e.target.closest('tr.click') && document.getElementById('drawer').classList.contains('open')) closeDrawer();
   });
   document.addEventListener('input', (e) => { if (e.target.id === 'q') search(e.target.value); });
   document.addEventListener('keydown', (e) => {

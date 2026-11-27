@@ -42,3 +42,13 @@ html.lite .view { animation: none; }
   .page-h { flex-wrap: wrap; gap: 8px; }
   .card-a { flex-wrap: wrap; }
 }
+
+.caps { overflow-x: auto; grid-auto-columns: minmax(3ch,1fr); }
+.cap { container-type: inline-size; min-width: 0; }
+.cap em span { display: none; }
+.cap em.full span { display: inline; }
+.cap em.full abbr { display: none; }
+
+button.drop { display:grid; justify-items:center; align-content:center; gap:10px; width:100%; min-width:0; box-sizing:border-box; background:var(--glass); font-family:inherit; }
+button.drop span { max-width:100%; overflow-wrap:anywhere; }
+button.drop:focus-visible { outline:3px solid var(--blue); outline-offset:2px; }

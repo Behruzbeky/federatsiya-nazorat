@@ -49,11 +49,17 @@ export const RULES = [
   { id: 'R-SEP', source: 'restricted', ver: '—', basis: 'Tartib 2.7', parts: null, blocked: 'separate' },
 ];
 /** Split `amount` (whole so'm) by rule; rounding remainder goes to the last direction. */
-export function distribute(amount, ruleId) {
+export function distribute(amount, ruleId, groupRate = 10) {
   const rule = RULES.find((r) => r.id === ruleId);
   if (!rule || !rule.parts) return { rule, rows: [], total: 0, blocked: rule && rule.blocked };
   let acc = 0;
-  const rows = rule.parts.map(([to, pct], i) => {
+  const retained = ruleId === 'R-5.9' ? 'society' : 'region';
+  const available = rule.parts.find(([key]) => key === retained)[1] + 10;
+  if (!Number.isFinite(groupRate) || groupRate < 10 || groupRate > available) {
+    return { rule, rows: [], total: 0, blocked: 'groupRate' };
+  }
+  const parts = rule.parts.map(([key, value]) => [key, key === 'groups' ? groupRate : key === retained ? available - groupRate : value]);
+  const rows = parts.map(([to, pct], i) => {
     const last = i === rule.parts.length - 1;
     const sum = last ? amount - acc : Math.floor((amount * pct) / 100);
     acc += sum;
@@ -112,7 +118,14 @@ const FIRST_M = ['Aziz', 'Bekzod', 'Jasur', 'Sardor', 'Otabek', 'Dilshod', 'Rust
 const FIRST_F = ['Dilnoza', 'Gulnora', 'Madina', 'Nilufar', 'Shahnoza', 'Zarina', 'Malika', 'Feruza', 'Kamola', 'Sevara', 'Mohira', 'Nodira', 'Lola', 'Barno', 'Umida', 'Yulduz', 'Dildora', 'Ozoda'];
 const PATR = ['Bahodir', 'Alisher', 'Rustam', 'Karim', 'Ergash', 'Shavkat', 'Abdulla', 'Mahmud', 'Odil', 'Tolib', 'Hamid', 'Salim'];
 
+export const CODES = { R01:'QOR', R02:'AND', R03:'BUX', R04:'FAR', R05:'JIZ', R06:'XOR', R07:'NAM', R08:'NAV', R09:'QAS', R10:'SAM', R11:'SIR', R12:'SUR', R13:'TOV', R14:'TOS' };
 export const MEMBERS = [];
+export function nextCardNumber(region) {
+  const prefix = CODES[region] + '-';
+  const max = MEMBERS.reduce((n, m) => m.cardNo?.startsWith(prefix) ? Math.max(n, Number(m.cardNo.slice(prefix.length)) || 0) : n, 0);
+  return prefix + String(max + 1).padStart(6, '0');
+}
+const regionSequences = {};
 let seq = 1;
 for (const s of SOCIETIES) {
   const n = int(70, 190);
@@ -130,6 +143,7 @@ for (const s of SOCIETIES) {
     const due = status === 'active' ? MONTHS - startM : Math.max(0, int(2, 8) - startM);
     const paid = benefit === 'disabled' ? due : Math.min(due, Math.round(due * (s.payRate + (R() - 0.5) * 0.5)));
     MEMBERS.push({
+      cardNo: CODES[s.region] + '-' + String(regionSequences[s.region] = (regionSequences[s.region] || 0) + 1).padStart(6, '0'),
       id: `FN-${String(seq++).padStart(6, '0')}`,
       name: `${f ? last + 'a' : last} ${f ? pick(FIRST_F) : pick(FIRST_M)} ${pick(PATR)} ${f ? 'qizi' : 'oʻgʻli'}`,
       gender: f ? 'f' : 'm', doc: `XX-${int(100000, 999999)}`,
@@ -144,7 +158,7 @@ for (const g of GROUPS) {
   g.head = m ? m.name.split(' ').slice(0, 2).join(' ') : '—';
 }
 export const memberRate = (m) => TARIFF.monthly * (1 - (BENEFITS[m.benefit] || 0));
-export const memberDebt = (m) => (m.due - m.paid) * memberRate(m);
+export const memberDebt = (m) => Math.max(0,(m.due - m.paid) * memberRate(m) - (m.payrollCredit || 0));
 
 /* ---------- Monthly aggregates per society ---------- */
 // agg[societyId] = { charged:[10], received:[10], entry:[10] }

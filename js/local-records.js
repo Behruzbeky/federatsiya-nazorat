@@ -1,7 +1,10 @@
-import { MEMBERS, BANK, AGG, OBLIGATIONS, AUDIT } from './data.js';
+import { nextCardNumber, distribute, MEMBERS, BANK, AGG, OBLIGATIONS, AUDIT } from './data.js';
 
 export const allocations = [];
-const tables = { members: MEMBERS, bank: BANK, obligations: OBLIGATIONS, allocations };
+export const closings = [];
+export const isClosed = (society, month) => closings.some(c => c.society === society && c.month === month && !c.reopened);
+export const districtContacts = [];
+const tables = { districtContacts, members: MEMBERS, bank: BANK, obligations: OBLIGATIONS, allocations, closings };
 const rowKey = (name, row) => name === 'bank' && row.dupOf ? row.id + ':duplicate' : row.id;
 const baseline = Object.fromEntries(Object.entries(tables).map(([name, rows]) =>
   [name, new Map(rows.map(row => [rowKey(name,row), JSON.stringify(row)]))]));
@@ -19,9 +22,22 @@ if (state) {
     }
     rows.unshift(...added);
   }
+  for (const m of MEMBERS) if (!m.cardNo) m.cardNo = nextCardNumber(m.region);
   Object.assign(AGG, state.agg);
   events.push(...state.events);
   AUDIT.unshift(...events);
+}
+
+export function districtSplit(amount, societyIds, month) {
+  const ids = new Set(societyIds);
+  const recorded = allocations.filter(a => !a.voided && a.rule === 'R-5.9' && ids.has(a.society) && a.month === month);
+  const pending = amount - recorded.reduce((sum, a) => sum + a.amount, 0);
+  const rows = distribute(pending, 'R-5.9').rows;
+  for (const row of rows) {
+    for (const a of recorded) row.sum += a.rows.find(r => r.to === row.to).sum;
+    if (amount) row.pct = Math.round(row.sum / amount * 10000) / 100;
+  }
+  return rows;
 }
 
 export function saveLocal(event) {

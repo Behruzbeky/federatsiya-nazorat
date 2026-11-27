@@ -10,7 +10,7 @@ export function render() {
   const f = F('transfers', { st: 'problem', m: '', kind: '', q: '' });
   const q = (f.q || '').trim().toLowerCase();
   const all = obligations();
-  rows = all.filter((o) => (f.st === 'all' || (f.st === 'problem' ? BAD.includes(o.status) : f.st === 'open' ? ['pending', 'ordered'].includes(o.status) : o.status === f.st))
+  rows = all.filter((o) => (!f.soc || o.from === f.soc) && (f.st === 'all' || (f.st === 'problem' ? BAD.includes(o.status) : f.st === 'open' ? ['pending', 'ordered'].includes(o.status) : o.status === f.st))
     && (f.m === '' || o.month === +f.m) && (!f.kind || o.kind === f.kind) && (!q || o.id.toLowerCase().includes(q) || orgName(o.from).toLowerCase().includes(q)))
     .sort((a, b) => b.overdueDays - a.overdueDays || b.month - a.month);
   const due = all.filter((o) => o.dueDate < TODAY);
@@ -24,7 +24,7 @@ export function render() {
     { label: t('due'), render: (o) => `${date(o.dueDate)}<br><small>${o.kind === 'society' ? '5' : '3'}-${t('days').split(' ')[0]}</small>` },
     { label: t('orderNo'), render: (o) => (o.orderNo ? `<span class="mono">${esc(o.orderNo)}</span><br><small>${date(o.orderDate)}</small>` : '<span class="muted">—</span>') },
     { label: t('bankConf'), render: (o) => (o.bankRef ? `<span class="mono">${esc(o.bankRef)}</span><br><small>${date(o.bankDate)}</small>` : '<span class="muted">—</span>') },
-    { label: t('left'), cls: 'r', render: (o) => (o.amount - o.paid > 0 ? `<b style="color:var(--bad-t)">${num(o.amount - o.paid)}</b>` : '0') },
+    { label: t('left'), cls: 'r', render: (o) => (o.amount - o.paid > 0 ? `<b style="color:var(--bad-t)">${num(o.amount - o.paid)}</b>` : o.paid>o.amount ? esc(t('credit'))+' '+num(o.paid-o.amount) : '0') },
     { label: t('overdueDays'), cls: 'r', render: (o) => (o.overdueDays ? `${o.overdueDays} <small>${t('days')}</small>` : '—') },
     { label: t('status'), render: (o) => pill(o.status) },
     { label: '', cls: 'r', render: (o) => action(o) },

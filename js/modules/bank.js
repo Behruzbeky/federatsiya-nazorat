@@ -1,3 +1,5 @@
+import {receiptActions,mountReceiptActions} from './receipt-work.js';
+import {isClosed} from '../local-records.js';
 import { t, mon } from '../i18n.js';
 import { table, pill, esc, num, short, kpi, date, icon, drawer, closeDrawer, toast, segmented, downloadCSV } from '../ui.js';
 import { bank, S, can, log, resetCache, regionName, societies, scopeType } from '../store.js';
@@ -24,7 +26,7 @@ export function render() {
     { label: `${t('account')} / ${t('society')}`, render: (b) => `<span class="mono">${esc(b.account.slice(0, 5))}…${esc(b.account.slice(-4))}</span><br><small>${esc((byId[b.society]?.name || t("unclear")))} · ${esc(regionName(b.region))}</small>` },
     { label: t('amount'), cls: 'r', render: (b) => `<b>${num(b.amount)}</b>` },
     { label: t('status'), render: (b) => pill(b.status) + (b.dupOf ? `<br><small>= ${esc(b.dupOf)}</small>` : '') },
-    { label: '', cls: 'r', render: (b) => (b.status === 'unclear' && can('edit') ? `<button class="btn sm" data-assign="${esc(b.id)}">${t('assign')}</button>` : b.kind === 'memberDues' ? `<a class="btn sm" href="#/distribution?rule=R-5.9&ref=${encodeURIComponent(b.id)}">${t('distribution')}</a>` : '') },
+    { label: '', cls: 'r', render: (b) => (b.status === 'unclear' && can('edit') ? `<button class="btn sm" data-assign="${esc(b.id)}">${t('assign')}</button>` : b.kind === 'memberDues' ? `<a class="btn sm" href="#/distribution?rule=R-5.9&ref=${encodeURIComponent(b.id)}">${t('distribution')}</a>` : '') + receiptActions(b) },
   ];
   const keep = `m=${f.m}&region=${f.region}&soc=${f.soc}`;
   return `<div class="page-h"><div><h1>${t('bank')}</h1><p>${t('bankOnly')}</p></div><div class="card-a">${can("edit") ? `<button class="btn primary" id="chooseStatement">${icon("upload", 15)} ${t("uploadStatement")}</button>` : ""}<button class="btn" id="bExport">${icon('download', 15)} CSV</button></div></div>
@@ -43,7 +45,7 @@ export function render() {
         ${table(rows, cols, { page: S.pages.bank || 0, id: 'bank', size: 20 })}
         <div class="sumline"><span>${t('count')}: <b>${num(rows.length)}</b></span><span>${t('total')}: <b>${num(total)} ${t('sum')}</b></span></div></section>
       <section class="card"><header class="card-h"><h3>${t('uploadStatement')}</h3></header>
-        ${can('edit') ? `<label class="drop" id="drop">${icon('upload', 22)}<p>${esc(t('dropHint'))}</p><input type="file" accept=".csv,text/csv" id="csv" hidden></label>
+        ${can('edit') ? `<button class="drop" id="drop" type="button">${icon('upload', 22)}<span>${esc(t('dropHint'))}</span></button><input type="file" accept=".csv,text/csv" id="csv" hidden>
         <button class="btn sm" id="sample" style="margin-top:10px">${icon('file', 14)} Namuna CSV</button>` : `<div class="note">${icon('lock', 16)}<span>${t('readOnly')}</span></div>`}
         <div class="note">${icon('audit', 16)}<span>Har bir tranzaksiya identifikatori saqlanadi — bitta toʻlov ikki marta hisobga olinmaydi. Aniqlanmagan tushumlar «${esc(t('unclear'))}» navbatiga tushadi.</span></div>
         <div class="note warn">${icon('clock', 16)}<span>2-bosqich: bank API orqali avtomatik olish (kelishuv va xavfsizlik bahosidan soʻng).</span></div>
@@ -67,13 +69,15 @@ function importCSV(text) {
   let n = 0, d = 0, bad = 0;
   if (text.length > 5e6) { toast('CSV > 5 MB', 'bad'); return; }
   const delimiter = text.split(/\r?\n/, 1)[0].includes(';') ? ';' : ',';
-  text.split(/\r?\n/).slice(1, 20001).forEach((line) => {
+  const lines = text.trimEnd().split(/\r?\n/);
+  if (lines.length > 20001) { toast('CSV > 20 000', 'bad'); return; }
+  lines.slice(1).forEach((line) => {
     const c = splitCSV(line, delimiter);
     if (!line.trim()) return;
     if (c.length < 3 || !c[0]) { bad++; return; }
     let [id, dt, amt, payer = '—', acc = '', purpose = '—'] = c;
     // validate at the boundary: strict ids/accounts/amounts, clipped free text (also escaped on render)
-    if (!/^[A-Za-z0-9_-]{1,40}$/.test(id) || (acc && !/^[A-Z0-9]{20}$/.test(acc)) || !/^[\d\s.,]+$/.test(amt) || !/^[\d.-]{8,10}$/.test(dt)) { bad++; return; }
+    if (!/^[A-Za-z0-9_-]{1,40}$/.test(id) || (acc && !/^[A-Z0-9]{20}$/.test(acc)) || !/^\d+(?:[.,]\d{1,2})?$/.test(amt.replace(/\s/g,'')) || !/^(?:\d{2}\.\d{2}\.\d{4}|\d{4}-\d{2}-\d{2})$/.test(dt)) { bad++; return; }
     payer = payer.slice(0, 200); purpose = purpose.slice(0, 200);
     const soc = byAcc.get(acc);
     if (soc && !societies().includes(soc)) { bad++; return; }
@@ -83,6 +87,7 @@ function importCSV(text) {
     const [dd, mm, yy] = dt.includes('.') ? dt.split('.') : [dt.slice(8, 10), dt.slice(5, 7), dt.slice(0, 4)];
     const when = new Date(+yy || YEAR, (+mm || 10) - 1, +dd || 1);
     if (+yy !== YEAR || when.getMonth() !== +mm - 1 || when.getDate() !== +dd || +mm > MONTHS) { bad++; return; }
+    if(soc && isClosed(soc.id,when.getMonth())) { bad++; return; }
     const row = { id, date: when, month: Math.min(MONTHS - 1, Math.max(0, when.getMonth())), amount: amount, payer, account: acc,
       society: soc?.id || '', region: soc?.region || '', importedBy: S.role.id, purpose, status: 'unclear' };
     n++;
@@ -93,6 +98,7 @@ function importCSV(text) {
 }
 
 export function mount(el, rerender) {
+  mountReceiptActions(el,rerender);
   wire(el, 'bank', rerender, ({ name, value }) => { if (name === 'bankSt') { F('bank').st = value; S.pages.bank = 0; rerender(); } });
   el.querySelector('#bExport').addEventListener('click', () => downloadCSV('bank-tushumlari.csv', ['TXN', 'Sana', 'Toʻlovchi', 'Hisob', 'Jamiyat', 'Summa', 'Holat'],
     rows.map((b) => [b.id, date(b.date), b.payer, b.account, (byId[b.society]?.name || t("unclear")), b.amount, b.status])));
@@ -106,6 +112,7 @@ export function mount(el, rerender) {
     document.getElementById('asOk').onclick = () => {
       const field = document.getElementById('receiptKind');
       if (!field.reportValidity()) return;
+      if(isClosed(document.getElementById('asSoc').value,b.month)){toast(t('periodLocked'),'bad');return;}
       b.kind = field.value;
       b.society = document.getElementById('asSoc').value; b.region = byId[b.society].region; b.status = 'matched';
       if (b.kind === 'memberDues') AGG[b.society].received[b.month ?? MONTHS - 1] += b.amount;
@@ -118,6 +125,7 @@ export function mount(el, rerender) {
     el.querySelector('#chooseStatement').onclick = () => csv.click();
     const drop = el.querySelector('#drop');
     csv.addEventListener('change', () => { const f = csv.files[0]; if (f) f.text().then((x) => { importCSV(x); rerender(); }); });
+    drop.onclick = () => csv.click();
     drop.addEventListener('dragover', (e) => { e.preventDefault(); drop.classList.add('over'); });
     drop.addEventListener('dragleave', () => drop.classList.remove('over'));
     drop.addEventListener('drop', (e) => { e.preventDefault(); const f = e.dataTransfer.files[0]; if (f) f.text().then((x) => { importCSV(x); rerender(); }); });

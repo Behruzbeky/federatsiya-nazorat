@@ -1,22 +1,24 @@
+import { districtSplit } from '../local-records.js';
 import { t, mon, monFull } from '../i18n.js';
 import { kpi, card, donut, gauge, setGauge, short, num, pct, esc, pill, date, icon, segmented, drillAttr, delta, setDelta } from '../ui.js';
 import { areaChart, mountCharts, updateChart, capsules, updateCapsule, countUp } from '../charts.js';
-import { bank, metrics, ranking, obligations, registers, societies, S, orgName, scopeType, resetCache, regionName } from '../store.js';
-import { distribute, MONTHS, TODAY, AUDIT, AGG, BANK, nthWorkday, byId, YEAR } from '../data.js';
+import { bank, reconciliationRows, metrics, ranking, obligations, registers, societies, S, orgName, scopeType, resetCache, regionName } from '../store.js';
+import { CODES, MONTHS, TODAY, AUDIT, AGG, BANK, nthWorkday, byId, YEAR } from '../data.js';
 import { F, wire } from './_common.js';
 
 const COLORS = { region: '#2f8cff', center: '#ef3b45', society: '#4fc3ff', groups: '#e8c27a' };
-const CODES = { R01: 'QR', R02: 'AN', R03: 'BU', R04: 'FA', R05: 'JI', R06: 'XO', R07: 'NA', R08: 'NV', R09: 'QA', R10: 'SA', R11: 'SI', R12: 'SU', R13: 'TV', R14: 'TSh' };
 
-const capItems = (rk) => rk.slice(0, 14).map((r) => ({ id: r.id, label: CODES[r.id] || r.name.split(' ')[0], v: r.collect, text: `${r.name}: ${pct(r.collect, 1)}`, tone: r.collect < 0.72 ? 'bad' : '' }));
+
+const capItems = (rk) => rk.slice(0, 14).map((r) => ({ id: r.id, name: r.name, label: CODES[r.id] || r.name.slice(0,3).toUpperCase(), v: r.collect, text: `${r.name}: ${pct(r.collect, 1)}`, tone: r.collect < 0.72 ? 'bad' : '' }));
 const feedRow = (f) => `<div class="drill"${drillAttr(`bank?q=${f.id}`, f.id)}><span class="fi">${icon('bank', 15)}</span><div><b>${esc(f.soc)}</b><small>${esc(f.id)} · ${esc(f.time)}</small></div><b>+${num(f.amount)}</b></div>`;
 
 export function render() {
   const f = F('dashboard', { range: 'year' });
   const m = metrics();
+  const discrepancy = reconciliationRows().reduce((sum,row)=>sum+Math.abs(row.difference),0);
   const obs = obligations();
   const last = m.received[MONTHS - 1];
-  const split = distribute(Math.round(last), 'R-5.9').rows;
+  const split = districtSplit(Math.round(last), societies().map(s => s.id), MONTHS-1);
   const regs = registers();
   const from = f.range === 'q' ? MONTHS - 3 : f.range === 'h' ? MONTHS - 6 : 0;
   const labels = Array.from({ length: MONTHS - from }, (_, i) => mon(from + i));
@@ -30,7 +32,7 @@ export function render() {
   // KPI set from section 11 of the concept, each with its change vs the end of last month
   const low = `<div class="grid g4">
     ${kpi({ label: t('k_registers'), value: pct(m.registers), sub: t('ytd'), ic: 'reports', tone: m.registers > 0.85 ? 'ok' : 'warn', drill: 'reports', d: { now: m.registers, prev: m.prev.registers, pp: true } })}
-    ${kpi({ label: t('k_discrep'), value: `0 <small>${t('sum')}</small>`, sub: t('check100'), ic: 'scale', tone: 'ok', drill: 'distribution', d: { now: 0, prev: 0, pp: true } })}
+    ${kpi({ label: t('k_discrep'), value: `${num(discrepancy)} <small>${t('sum')}</small>`, sub: t('reconciliation'), ic: 'scale', tone: discrepancy ? 'warn' : 'ok', drill: 'reconciliation' })}
     ${kpi({ label: t('k_docs'), value: pct(m.docs), sub: t('groups'), ic: 'file', tone: m.docs > 0.9 ? 'ok' : 'warn', drill: 'groups?nodoc=1', d: { now: m.docs, prev: m.prev.docs, pp: true } })}
     ${kpi({ label: t('k_overdue'), value: `${short(m.overdueSum)} <small>${t('sum')}</small>`, sub: `${num(m.overdue.length)} ${t('obligation').toLowerCase()}`, ic: 'clock', tone: 'bad', drill: 'transfers?st=problem', d: { now: m.overdueSum, prev: m.prev.overdueSum, good: 'down' } })}
   </div>`;
@@ -77,7 +79,20 @@ export function render() {
       <div class="grid g-main">${odCard}${dlCard}</div></div>`;
 }
 
+let labelObserver;
 export function mount(el, rerender) {
+  labelObserver?.disconnect();
+  const chart = el.querySelector('.caps');
+  if (chart) {
+    const ctx = document.createElement('canvas').getContext('2d');
+    const fit = () => chart.querySelectorAll('.cap em').forEach(label => {
+      ctx.font = getComputedStyle(label).font;
+      label.classList.toggle('full', ctx.measureText(label.title).width + 2 <= label.parentElement.clientWidth);
+    });
+    labelObserver = new ResizeObserver(fit);
+    labelObserver.observe(chart);
+    fit(); document.fonts.ready.then(fit);
+  }
   wire(el, 'dashboard', rerender, ({ name, value }) => { if (name === 'dashRange') { F('dashboard').range = value; rerender(); } });
   mountCharts(el);
   el.addEventListener('click', (e) => { const c = e.target.closest('[data-cap]'); if (c && byId[c.dataset.cap]) { S.filters.fees = scopeType() === 'republic' ? { region: c.dataset.cap, _via: regionName(c.dataset.cap) } : { soc: c.dataset.cap, _via: byId[c.dataset.cap].name }; location.hash = '#/fees'; } });

@@ -21,7 +21,7 @@ function calendar(m) {
 
 export function render() {
   const rules = card(t('rulesTitle'), `<div class="tbl-wrap"><table class="tbl"><thead><tr><th>ID</th><th>${t('ruleVer')}</th><th>${t('basis')}</th><th>${t('period')}</th><th>%</th></tr></thead><tbody>
-    ${RULES.map((r) => `<tr><td class="mono">${esc(r.id)}</td><td class="mono">${esc(r.ver)}</td><td>${esc(r.basis)}</td><td>${r.from || '—'} → …</td><td>${r.parts ? r.parts.map((p) => `${p[1]}`).join('/') : r.blocked === 'redistribution' ? '⛔' : '∅'}</td></tr>`).join('')}</tbody></table></div>
+    ${RULES.map((r) => `<tr><td class="mono">${esc(r.id)}</td><td class="mono">${esc(r.ver)}</td><td>${esc(r.basis)}</td><td>${r.from || '—'} → …</td><td>${r.parts ? r.parts.map(([key,pct]) => key === 'groups' ? '≥10' : key === (r.id === 'R-5.9' ? 'society' : 'region') ? '≤'+pct : pct).join('/') : r.blocked === 'redistribution' ? '⛔' : '∅'}</td></tr>`).join('')}</tbody></table></div>
     <div class="note">${icon('lock', 16)}<span>Yangi versiya faqat kuchga kirgan sanadan qoʻllaniladi; oʻtgan davr hisob-kitoblari oʻzgarmaydi. Oʻzgartirish ikki bosqichli tasdiqdan oʻtadi.</span></div>`);
   const tariffs = card(t('tariffsTitle'), `<div class="tbl-wrap"><table class="tbl"><tbody>${TARIFFS.map((x) => `<tr><td class="mono">${esc(x.id)}</td><td>${esc(x.from)} → ${esc(x.to || '…')}</td><td class="r">${num(x.monthly)}</td><td class="r">${num(x.entry)}</td><td>${esc(x.decision)}</td></tr>`).join('')}</tbody></table></div>
     `);

@@ -1,7 +1,8 @@
+import {actions,wireCard} from '../contact-card.js';
 import { t, mon } from '../i18n.js';
 import { table, pill, esc, money, date, num, short, icon, drawer, closeDrawer, toast, downloadCSV, kpi, pct } from '../ui.js';
 import { members, S, orgName, regionName, scopeType, groups, log, resetCache, can } from '../store.js';
-import { AGG, MEMBERS, TODAY, REGIONS, memberDebt, memberRate, TARIFFS, byId, MONTHS } from '../data.js';
+import { nextCardNumber, AGG, MEMBERS, TODAY, REGIONS, memberDebt, memberRate, TARIFFS, byId, MONTHS } from '../data.js';
 import { F, wire, opt, drillBar } from './_common.js';
 
 const ST = { active: 'active', suspended: 'suspended', transferred: 'transferred', left: 'leftM' };
@@ -10,7 +11,7 @@ let filtered = [];
 function apply() {
   const f = F('members', { q: '', status: '', benefit: '', region: '', debt: '', joined: '' });
   const q = f.q.trim().toLowerCase();
-  filtered = members().filter((m) => (!q || m.name.toLowerCase().includes(q) || m.id.toLowerCase().includes(q) || m.doc.toLowerCase().includes(q))
+  filtered = members().filter((m) => (!q || m.name.toLowerCase().includes(q) || m.cardNo.toLowerCase().includes(q) || m.id.toLowerCase().includes(q) || m.doc.toLowerCase().includes(q))
     && (!f.status || m.status === f.status) && (!f.region || m.region === f.region)
     && (!f.benefit || (f.benefit === 'none' ? !m.benefit : f.benefit === 'any' ? !!m.benefit : m.benefit === f.benefit)) && (!f.debt || memberDebt(m) > 0)
     && (!f.joined || m.joined.getFullYear() === +f.joined));
@@ -25,7 +26,7 @@ export function render() {
   const cut = new Date(2026, MONTHS - 1, 1); // end of the previous month
   const prevAll = all.filter((m) => m.joined < cut).length, prevFresh = all.filter((m) => m.joined.getFullYear() === 2026 && m.joined < cut).length;
   const cols = [
-    { label: t('id'), render: (m) => `<span class="mono">${esc(m.id)}</span>` },
+    { label: t('cardNo'), render: (m) => `<span class="mono">${esc(m.cardNo)}</span>` },
     { label: t('name'), render: (m) => `<b>${esc(m.name)}</b><br><small>${esc(m.doc)} · ${esc(m.phone)}</small>` },
     { label: `${t('society')} / ${t('group')}`, render: (m) => `${esc(byId[m.society].name)}<br><small>${esc(regionName(m.region))} · №${byId[m.group].n}</small>` },
     { label: t('joined'), render: (m) => `${date(m.joined)}<br><small>${t('order')} ${esc(m.order)}</small>` },
@@ -51,14 +52,14 @@ export function render() {
     </div>${table(filtered, cols, { page: S.pages.members || 0, id: 'members' })}</section>`;
 }
 
-function open(m) {
+function open(m, rerender) {
   const T = TARIFFS[1];
   const months = Array.from({ length: m.due }, (_, k) => m.startM + k);
   const paidSet = new Set(Array.from({ length: m.paid }, (_, k) => m.startM + Math.floor(((k + m.ph) * m.due) / m.paid)));
   drawer(m.name, `<div class="chips" style="margin-bottom:10px">${pill({ active: 'active', suspended: 'suspended', transferred: 'transferred', left: 'leftM' }[m.status])}${m.benefit ? `<span class="pill info">${esc(t(m.benefit))}</span>` : ''}</div>
-    <dl class="kv"><dt>${t('id')}</dt><dd class="mono">${esc(m.id)}</dd><dt>${t('doc')}</dt><dd>${esc(m.doc)}</dd><dt>${t('joined')}</dt><dd>${date(m.joined)} · ${t('order')} ${esc(m.order)}</dd>
+    <dl class="kv"><dt>${t('cardNo')}</dt><dd class="mono">${esc(m.cardNo)}</dd><dt>${t('doc')}</dt><dd>${esc(m.doc)}</dd><dt>${t('joined')}</dt><dd>${date(m.joined)} · ${t('order')} ${esc(m.order)}</dd>
       <dt>${t('region')}</dt><dd>${esc(regionName(m.region))}</dd><dt>${t('society')}</dt><dd>${esc(byId[m.society].name)}</dd><dt>${t('group')}</dt><dd>${esc(orgName(m.group))}</dd>
-      <dt>${t('phone')}</dt><dd>${esc(m.phone)}</dd><dt>${t('tariff')}</dt><dd>${money(memberRate(m))} / ${t('months')} · ${esc(T.decision)}</dd>
+      <dt>${t('employer')}</dt><dd>${esc(m.employer || '—')}</dd><dt>${t('workAddress')}</dt><dd>${esc(m.workAddress || '—')}</dd><dt>${t('address')}</dt><dd>${esc(m.address || '—')}</dd><dt>${t('phone')}</dt><dd>${esc(m.phone)}</dd><dt>${t('email')}</dt><dd>${esc(m.email || '—')}</dd><dt>${t('tariff')}</dt><dd>${money(memberRate(m))} / ${t('months')} · ${esc(T.decision)}</dd>
       <dt>${t('debtM')}</dt><dd style="color:${memberDebt(m) ? '#ff7b83' : 'var(--ok)'}">${money(memberDebt(m))}</dd></dl>
     <h4 style="margin:6px 0 10px">${t('fees')} · 2026</h4>
     <div style="display:grid;grid-template-columns:repeat(5,1fr);gap:6px;margin-bottom:18px">${months.map((mm) => `<div style="padding:8px 4px;text-align:center;border-radius:10px;font-size:11.5px;font-weight:600;border:1px solid ${paidSet.has(mm) ? 'rgba(52,211,153,.3)' : 'rgba(239,59,69,.35)'};background:${paidSet.has(mm) ? 'rgba(52,211,153,.08)' : 'rgba(239,59,69,.08)'}">${mon(mm)}<br><small>${paidSet.has(mm) ? '✓' : short(memberRate(m))}</small></div>`).join('')}</div>
@@ -66,22 +67,38 @@ function open(m) {
     <ul class="timeline"><li>${t('joined')} — ${esc(byId[m.society].name)}<span>${date(m.joined)} · ${t('order')} ${esc(m.order)}</span></li>
       ${m.benefit ? `<li>${t('benefit')}: ${esc(t(m.benefit))}<span>${date(new Date(2026, 0, 10))} · Ariza №${m.id.slice(-2)}</span></li>` : ''}
       ${m.status !== 'active' ? `<li>${t('status')}: ${esc(t({ suspended: 'suspended', transferred: 'transferred', left: 'leftM' }[m.status]))}<span>${date(new Date(2026, 6, 3))}</span></li>` : ''}
-      <li>${t('tariff')}: ${esc(T.decision)}<span>${date(new Date(2026, 0, 1))}</span></li></ul>`);
+      <li>${t('tariff')}: ${esc(T.decision)}<span>${date(new Date(2026, 0, 1))}</span></li></ul>${actions(m)}<a class="btn" href="#/contacts?soc=${encodeURIComponent(m.society)}" data-action="closeDrawer">${t('contacts')} · ${esc(byId[m.society].name)}</a>${can('edit') ? `<button class="btn" id="memberContacts">${t('contactInfo')}</button>` : ''}`);
+  wireCard(document.querySelector('.dr-body'),m,m.name,m.employer);
+  const contacts = document.querySelector('#memberContacts');
+  if (contacts) contacts.onclick = () => editContacts(m, rerender);
+}
+
+function editContacts(member, rerender) {
+  drawer(member.name, `<form id="contactsForm"><p class="muted small">${esc(t('memberContactHint'))}</p>${['employer','workAddress','address','phone','email'].map(k => `<label class="field"><span>${t(k)}</span><input name="${k}" maxlength="180" type="${k==='phone'?'tel':k==='email'?'email':'text'}" value="${esc(member[k] || '')}"></label>`).join('')}<button class="btn primary">${t('save')}</button></form>`);
+  const form = document.querySelector('#contactsForm');
+  form.onsubmit = event => {
+    event.preventDefault();
+    for (const field of ['employer','workAddress','address','phone','email']) member[field] = form.elements[field].value.trim();
+    log('member',t('contactInfo'),member.id,member.cardNo);
+    resetCache(); rerender(); open(member,rerender);
+  };
 }
 
 export function mount(el, rerender) {
   wire(el, 'members', rerender);
   el.querySelectorAll('#members tbody tr[data-row]').forEach((tr) => tr.classList.add('click'));
-  el.addEventListener('click', (e) => { const tr = e.target.closest('#members tr[data-row]'); if (tr) open(filtered[+tr.dataset.row]); });
+  el.addEventListener('click', (e) => { const tr = e.target.closest('#members tr[data-row]'); if (tr) open(filtered[+tr.dataset.row], rerender); });
   el.querySelector('#mExport').addEventListener('click', () => downloadCSV('azolar-reyestri.csv',
-    ['ID', 'FISh', 'Hujjat', 'Hudud', 'Jamiyat', 'Guruh', 'Qabul', 'Holat', 'Imtiyoz', 'Toʻlangan oy', 'Qarz'],
-    filtered.map((m) => [m.id, m.name, m.doc, regionName(m.region), byId[m.society].name, byId[m.group].n, date(m.joined), m.status, m.benefit || '', `${m.paid}/${m.due}`, memberDebt(m)])));
+    [t('cardNo'), 'FISh', 'Hujjat', 'Hudud', 'Jamiyat', 'Guruh', 'Qabul', 'Holat', 'Imtiyoz', 'Toʻlangan oy', 'Qarz'],
+    filtered.map((m) => [m.cardNo, m.name, m.doc, regionName(m.region), byId[m.society].name, byId[m.group].n, date(m.joined), m.status, m.benefit || '', `${m.paid}/${m.due}`, memberDebt(m)])));
   const add = el.querySelector('#mAdd');
   if (add) add.onclick = () => {
     const choices = groups();
     drawer(t('add'), `<form id="newMember">
       ${['name','doc','order'].map(k => `<label class="field"><span>${t(k)}</span><input name="${k}" maxlength="120" required></label>`).join('')}
       <label class="field"><span>${t('group')}</span><select name="group">${choices.map(g => opt(g.id,orgName(g.id),'')).join('')}</select></label>
+      <p class="muted small">${esc(t('memberContactHint'))}</p>
+      ${['employer','workAddress','address','phone','email'].map(k => `<label class="field"><span>${t(k)}</span><input name="${k}" type="${k==='phone'?'tel':k==='email'?'email':'text'}" maxlength="180"></label>`).join('')}
       <button class="btn primary block">${t('save')}</button></form>`);
     const form = document.querySelector('#newMember');
     form.onsubmit = event => {
@@ -92,8 +109,8 @@ export function mount(el, rerender) {
       if (MEMBERS.some(m => m.doc.toLowerCase() === values.doc.toLowerCase())) { toast(t('duplicate'),'bad'); return; }
       const group = choices.find(g => g.id === values.group);
       if (!group) return;
-      const member = {...values, id: 'M-' + crypto.randomUUID(), society: group.society, region: group.region,
-        joined: new Date(TODAY), startM: MONTHS-1, paid: 0, due: 1, status:'active', benefit:'', phone:'—', ph:0.5};
+      const member = {...values, cardNo:nextCardNumber(group.region), id: 'M-' + crypto.randomUUID(), society: group.society, region: group.region,
+        joined: new Date(TODAY), startM: MONTHS-1, paid: 0, due: 1, status:'active', benefit:'', phone:values.phone.trim() || '—', ph:0.5};
       MEMBERS.unshift(member);
       AGG[member.society].charged[member.startM] += memberRate(member);
       log('member', member.name, member.id, member.order);
@@ -102,5 +119,5 @@ export function mount(el, rerender) {
     };
   };
   const id = new URLSearchParams(location.hash.split('?')[1] || '').get('id');
-  if (id) { const m = members().find((x) => x.id === id); if (m) open(m); }
+  if (id) { const m = members().find((x) => x.id === id); if (m) open(m, rerender); }
 }

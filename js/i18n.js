@@ -1,4 +1,5 @@
 // UI strings. Uzbek (Latin) is primary; ru/en follow. Missing keys fall back to uz.
+import { addWorkflowLabels } from './workflow-labels.js';
 const D = {
   uz: {
     app: 'Federatsiya Nazorat', org: 'Oʻzbekiston isteʼmolchilar huquqlarini himoya qilish jamiyatlari federatsiyasi',
@@ -156,6 +157,23 @@ Object.assign(D.en, {"kind":"Receipt category","memberDues":"Membership dues","s
 D.uz.r_overview = 'Barcha imkoniyatlar';
 D.ru.r_overview = 'Все возможности';
 D.en.r_overview = 'All features';
+Object.assign(D.uz,{ groupShare:'Tayanch guruhlar ulushi (kamida 10%)',blocked_groupRate:'Ulush kamida 10% boʻlishi va mavjud qoldiqdan oshmasligi kerak.' });
+Object.assign(D.ru,{ groupShare:'Доля опорных групп (минимум 10%)',blocked_groupRate:'Доля должна быть не ниже 10% и не выше доступного остатка.' });
+Object.assign(D.en,{ groupShare:'Support group share (at least 10%)',blocked_groupRate:'Enter at least 10%, within the available balance.' });
+D.uz.cardNo = 'Aʼzolik guvohnomasi raqami';
+D.ru.cardNo = 'Номер членского билета';
+D.en.cardNo = 'Membership card number';
+Object.assign(D.uz,{employer:'Ish joyi (tashkilot)',address:'Yashash manzili',workAddress:'Tashkilot manzili'});
+Object.assign(D.ru,{employer:'Место работы (организация)',address:'Адрес проживания',workAddress:'Адрес организации'});
+Object.assign(D.en,{employer:'Employer',address:'Home address',workAddress:'Employer address'});
+D.uz.contactInfo = 'Aloqa maʼlumotlarini tahrirlash'; D.ru.contactInfo = 'Изменить контактные данные'; D.en.contactInfo = 'Edit contact details';
+D.uz.memberContactHint = 'Faqat hisob uchun zarur maʼlumotlarni kiriting. Yashash joyi uchun shahar yoki tuman kifoya.';
+D.ru.memberContactHint = 'Указывайте только сведения, необходимые для учёта. Для места проживания достаточно города или района.';
+D.en.memberContactHint = 'Enter only details needed for the register. A town or district is sufficient for residence.';
+addWorkflowLabels(D);
+Object.assign(D.ru,{contacts:'Контакты',officer:'Контактное лицо',call:'Позвонить',mail:'Написать письмо',email:'Электронная почта',vcard:'Скачать контакт',noContacts:'Телефон и почта пока не указаны.'});
+Object.assign(D.uz,{contacts:'Kontaktlar',officer:'Masʼul shaxs',call:'Qoʻngʻiroq qilish',mail:'Xat yozish',email:'Elektron pochta',vcard:'Kontaktni yuklash',noContacts:'Telefon va pochta hali kiritilmagan.'});
+Object.assign(D.en,{contacts:'Contacts',officer:'Contact person',call:'Call',mail:'Send email',email:'Email',vcard:'Download contact',noContacts:'Phone and email have not been added.'});
 D.ru.app = D.en.app = D.uz.app;
 
 let lang = 'uz';

@@ -25,7 +25,7 @@ export function render() {
   const monthMode = f.m !== 'ytd';
   const m = metrics();
   const cols = [
-    { label: t('society'), render: (r) => `<b>${esc(r.s.name)}</b><br><small>${esc(regionName(r.s.region))}</small>` },
+    { label: t('society'), render: (r) => `<b>${esc(r.s.name)}</b> <a class="btn sm" data-org-link href="#/contacts?soc=${encodeURIComponent(r.s.id)}">${t('contacts')}</a><br><small>${esc(regionName(r.s.region))}</small>` },
     { label: t('membersN'), cls: 'r', render: (r) => num(r.n) },
     { label: t('charged'), cls: 'r', render: (r) => num(r.ch) },
     { label: t('received'), cls: 'r', render: (r) => num(r.rc) },
@@ -51,6 +51,7 @@ export function render() {
 }
 
 export function mount(el, rerender) {
+  el.querySelectorAll('[data-org-link]').forEach(link=>link.onclick=e=>e.stopPropagation());
   wire(el, 'fees', rerender, ({ name, value }) => { if (name === 'feesM') { F('fees').m = value; S.pages.fees = 0; rerender(); } });
   el.querySelector('#fExport').addEventListener('click', () => downloadCSV('azolik-badallari.csv', ['Jamiyat', 'Hudud', 'Aʼzolar', 'Hisoblangan', 'Tushum', 'Qarz', 'Yigʻiluvchanlik %'],
     rows.map((r) => [r.s.name, regionName(r.s.region), r.n, Math.round(r.ch), Math.round(r.rc), Math.round(r.debt), (r.rate * 100).toFixed(1)])));
