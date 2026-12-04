@@ -1,4 +1,4 @@
-import { nextCardNumber, distribute, MEMBERS, BANK, AGG, OBLIGATIONS, AUDIT } from './data.js';
+import { nextCardNumber, distribute, MEMBERS, BANK, AGG, OBLIGATIONS, AUDIT, nthWorkday, workdaysBetween, TODAY, iso } from './data.js';
 
 export const allocations = [];
 export const closings = [];
@@ -38,6 +38,46 @@ export function districtSplit(amount, societyIds, month) {
     if (amount) row.pct = Math.round(row.sum / amount * 10000) / 100;
   }
   return rows;
+}
+
+const AUTO_BASIS = { 'R-5.9': 'Avtomatik · Ustav 5.9 · Tartib 2.4', 'R-5.10': 'Avtomatik · Ustav 5.10 · Tartib 3.4' };
+/** Purpose text that marks a bank line as membership dues (uz latin/cyrillic, ru). */
+export const DUES_RE = /badal|a[ʼ'`’]?zolik|бадал|аъзолик|взнос/i;
+
+/**
+ * Split a confirmed membership-dues receipt as soon as it is matched and create the transfer obligations:
+ * society receipt (R-5.9): 20% to the regional association, 10% to the Federation, due on the 5th working day;
+ * receipt collected directly by the association (R-5.10, no society): 36% to the Federation, due on the 3rd working day.
+ * Support groups keep the default 10%; a different share can be set later on the Distribution page.
+ */
+export function autoAllocate(r, user) {
+  if (!r || r.status !== 'matched' || r.kind !== 'memberDues' || !r.region) return null;
+  if (allocations.some(a => a.ref === r.id && !a.voided)) return null;
+  const direct = !r.society, rule = direct ? 'R-5.10' : 'R-5.9';
+  if (!direct && isClosed(r.society, r.month)) return null;
+  const rows = distribute(r.amount, rule).rows;
+  if (!rows.length) return null;
+  const n = allocations.filter(a => a.ref === r.id).length;
+  const id = n ? r.id + '-v' + (n + 1) : r.id;
+  const a = { id, auto: true, basis: AUTO_BASIS[rule], effective: iso(r.date), ref: r.id, society: r.society, region: r.region,
+    month: r.month, amount: r.amount, rule, rows, at: new Date(), user };
+  allocations.unshift(a);
+  const dueDate = nthWorkday(r.month, direct ? 3 : 5);
+  for (const p of rows.filter(p => p.sum > 0 && (direct ? p.to === 'center' : p.to === 'region' || p.to === 'center'))) {
+    OBLIGATIONS.unshift({ allocationId: id, id: id + '-' + p.to, from: direct ? r.region : r.society, to: p.to === 'center' ? 'CENTER' : r.region,
+      kind: direct ? 'region' : 'society', month: r.month, rule, amount: p.sum, pct: p.pct, base: r.amount, dueDate, paid: 0,
+      overdueDays: workdaysBetween(dueDate, TODAY), status: dueDate < TODAY ? 'overdue' : 'pending' });
+  }
+  return a;
+}
+
+/** Void an allocation and its unpaid obligations (used when an automatic split is replaced by hand). */
+export function voidAllocation(a, reason) {
+  const obs = OBLIGATIONS.filter(o => o.allocationId === a.id);
+  if (obs.some(o => o.paid > 0)) return false;
+  a.voided = true; a.voidReason = reason;
+  for (const o of obs) { o.originalAmount = o.amount; o.amount = 0; o.status = 'voided'; o.overdueDays = 0; }
+  return true;
 }
 
 export function saveLocal(event) {

@@ -1,12 +1,13 @@
 import {receiptActions,mountReceiptActions} from './receipt-work.js';
-import {isClosed} from '../local-records.js';
+import {isClosed, autoAllocate, DUES_RE} from '../local-records.js';
 import { t, mon } from '../i18n.js';
 import { table, pill, esc, num, short, kpi, date, icon, drawer, closeDrawer, toast, segmented, downloadCSV } from '../ui.js';
-import { bank, S, can, log, resetCache, regionName, societies, scopeType } from '../store.js';
+import { bank, S, can, log, resetCache, regionName, societies, scopeType, scopeId } from '../store.js';
 import { BANK, SOCIETIES, REGIONS, AGG, MONTHS, byId, YEAR } from '../data.js';
 import { F, wire, opt, drillBar } from './_common.js';
 
 let rows = [];
+const directRegions = () => scopeType() === 'republic' ? REGIONS : scopeType() === 'region' ? REGIONS.filter((r) => r.id === scopeId()) : [];
 export function render() {
   const f = F('bank', { st: 'all', q: '', m: '', region: '', soc: '' });
   const q = f.q.trim().toLowerCase();
@@ -23,7 +24,7 @@ export function render() {
     { label: 'TXN', render: (b) => `<span class="mono">${esc(b.id)}</span>` },
     { label: t('date'), render: (b) => date(b.date) },
     { label: t('payer'), cls: 'wrap', render: (b) => `${esc(b.payer)}<br><small>${esc(b.purpose)}${b.kind ? ' · ' + esc(t(b.kind)) : ''}</small>` },
-    { label: `${t('account')} / ${t('society')}`, render: (b) => `<span class="mono">${esc(b.account.slice(0, 5))}…${esc(b.account.slice(-4))}</span><br><small>${esc((byId[b.society]?.name || t("unclear")))} · ${esc(regionName(b.region))}</small>` },
+    { label: `${t('account')} / ${t('society')}`, render: (b) => `<span class="mono">${esc(b.account.slice(0, 5))}…${esc(b.account.slice(-4))}</span><br><small>${esc(byId[b.society]?.name || (b.status === 'matched' && b.region ? t('to_region') : t('unclear')))} · ${esc(regionName(b.region))}</small>` },
     { label: t('amount'), cls: 'r', render: (b) => `<b>${num(b.amount)}</b>` },
     { label: t('status'), render: (b) => pill(b.status) + (b.dupOf ? `<br><small>= ${esc(b.dupOf)}</small>` : '') },
     { label: '', cls: 'r', render: (b) => (b.status === 'unclear' && can('edit') ? `<button class="btn sm" data-assign="${esc(b.id)}">${t('assign')}</button>` : b.kind === 'memberDues' ? `<a class="btn sm" href="#/distribution?rule=R-5.9&ref=${encodeURIComponent(b.id)}">${t('distribution')}</a>` : '') + receiptActions(b) },
@@ -66,7 +67,7 @@ function splitCSV(line, delimiter) {
 function importCSV(text) {
   const known = new Set(BANK.map((b) => b.id));
   const byAcc = new Map(SOCIETIES.map((s) => [s.account, s]));
-  let n = 0, d = 0, bad = 0;
+  let n = 0, d = 0, bad = 0, auto = 0;
   if (text.length > 5e6) { toast('CSV > 5 MB', 'bad'); return; }
   const delimiter = text.split(/\r?\n/, 1)[0].includes(';') ? ';' : ',';
   const lines = text.trimEnd().split(/\r?\n/);
@@ -92,9 +93,15 @@ function importCSV(text) {
       society: soc?.id || '', region: soc?.region || '', importedBy: S.role.id, purpose, status: 'unclear' };
     n++;
     known.add(id); BANK.unshift(row);
+    // a known society account + "badal" in the purpose = membership dues: confirm and split at once
+    if (soc && DUES_RE.test(purpose)) {
+      row.status = 'matched'; row.kind = 'memberDues'; row.autoMatched = true;
+      AGG[soc.id].received[row.month] += row.amount;
+      if (autoAllocate(row, S.role.user)) auto++;
+    }
   });
-  log('import', `Bank koʻchirmasi yuklandi: ${n} ta, takroriy ${d}, rad etilgan ${bad}`, 'CSV');
-  resetCache(); toast(t('importedN', { n, d }));
+  log('import', `Bank koʻchirmasi yuklandi: ${n} ta, takroriy ${d}, rad etilgan ${bad}, avtomatik taqsimlangan ${auto}`, 'CSV');
+  resetCache(); toast(t('importedN', { n, d }) + (auto ? ' · ' + t('autoSplitN', { n: auto }) : ''));
 }
 
 export function mount(el, rerender) {
@@ -106,17 +113,21 @@ export function mount(el, rerender) {
     const a = e.target.closest('[data-assign]'); if (!a) return;
     const b = bank().find((x) => x.id === a.dataset.assign && x.status === 'unclear');
     drawer(`${t('assign')} · ${b.id}`, `<dl class="kv"><dt>${t('payer')}</dt><dd>${esc(b.payer)}</dd><dt>${t('amount')}</dt><dd>${num(b.amount)} ${t('sum')}</dd><dt>${t('purpose')}</dt><dd>${esc(b.purpose)}</dd></dl>
-      <label class="field"><span>${t('society')}</span><select id="asSoc">${societies().map((s) => opt(s.id, `${s.name} — ${regionName(s.region)}`, b.society)).join('')}</select></label>
+      <label class="field"><span>${t('society')}</span><select id="asSoc">${societies().map((s) => opt(s.id, `${s.name} — ${regionName(s.region)}`, b.society)).join('')}${directRegions().map((r) => opt(r.id, `${t('to_region')} — ${regionName(r.id)} (36%)`, '')).join('')}</select></label>
       <label class="field"><span>${t("kind")}</span><select id="receiptKind" required><option value="">—</option>${["memberDues","sponsor","grant","aid","loanAid","otherReceipt"].map(k => opt(k,t(k),"")).join("")}</select></label><label class="field"><span>${t('basis')}</span><input id="asBasis" placeholder="Toʻlovchi bilan aniqlashtirildi, xat №…"></label>
       <button class="btn primary block" id="asOk">${icon('check', 16)} ${t('save')}</button>`);
     document.getElementById('asOk').onclick = () => {
       const field = document.getElementById('receiptKind');
       if (!field.reportValidity()) return;
       if(isClosed(document.getElementById('asSoc').value,b.month)){toast(t('periodLocked'),'bad');return;}
-      b.kind = field.value;
-      b.society = document.getElementById('asSoc').value; b.region = byId[b.society].region; b.status = 'matched';
-      if (b.kind === 'memberDues') AGG[b.society].received[b.month ?? MONTHS - 1] += b.amount;
+      const org = byId[document.getElementById('asSoc').value];
+      b.kind = field.value; b.status = 'matched';
+      if (org.societies) { b.society = ''; b.region = org.id; } // collected directly by the regional association
+      else { b.society = org.id; b.region = org.region; }
+      if (b.kind === 'memberDues' && b.society) AGG[b.society].received[b.month ?? MONTHS - 1] += b.amount;
+      const split = autoAllocate(b, S.role.user);
       log('confirm', 'Tushum aʼzo/jamiyatga biriktirildi', b.id, document.getElementById('asBasis').value || '—');
+      if (split) log('rule', `Ajratma avtomatik hisoblandi (${split.rule})`, b.id, split.basis);
       resetCache(); closeDrawer(); toast(t('actionLogged')); rerender();
     };
   });

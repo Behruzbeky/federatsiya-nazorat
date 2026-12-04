@@ -2,7 +2,7 @@ import { t } from '../i18n.js';
 import { drawer, closeDrawer, esc, num, toast } from '../ui.js';
 import { bank, members, societies, S, log, resetCache, can } from '../store.js';
 import { AGG, OBLIGATIONS, MEMBERS, byId } from '../data.js';
-import { allocations, isClosed } from '../local-records.js';
+import { allocations, isClosed, autoAllocate } from '../local-records.js';
 import { opt } from './_common.js';
 
 const categories = ['memberDues','sponsor','grant','aid','loanAid','otherReceipt'];
@@ -73,6 +73,8 @@ function correction(r, rerender) {
     if(r.kind==='memberDues') AGG[r.society].received[r.month]+=r.amount;
     (r.corrections ||= []).push({at:new Date(),user:S.role.user,reason:f.reason,old,society:r.society,kind:r.kind});
     log('confirm',t('correct')+' · '+t(old.kind)+' → '+t(r.kind),r.id,old.society+' → '+r.society+' · '+f.reason);
+    const split=autoAllocate(r,S.role.user);
+    if(split) log('rule',`Ajratma avtomatik hisoblandi (${split.rule})`,r.id,split.basis);
     resetCache();closeDrawer();rerender();
   };
 }
