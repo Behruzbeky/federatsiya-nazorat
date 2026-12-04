@@ -1,7 +1,7 @@
 import { t, mon } from '../i18n.js';
 import { table, pill, esc, num, short, kpi, date, icon, segmented, drawer, closeDrawer, toast, downloadCSV, card, pct } from '../ui.js';
-import { obligations, S, can, log, orgName, resetCache, metrics } from '../store.js';
-import { MONTHS, TODAY } from '../data.js';
+import { obligations, S, can, log, orgName, resetCache, metrics, scopeType, scopeId } from '../store.js';
+import { MONTHS, TODAY, OBLIGATIONS, workdaysBetween } from '../data.js';
 import { F, wire, opt, drillBar } from './_common.js';
 
 const BAD = ['overdue', 'partial', 'unconfirmed'];
@@ -47,14 +47,26 @@ export function render() {
     </div>${table(rows, cols, { page: S.pages.transfers || 0, id: 'transfers', size: 20 })}</section>`;
 }
 
+const canOrder = (o) => ['pending', 'overdue'].includes(o.status) && can('edit');
+/** A transfer is confirmed by the side that RECEIVES the money (or the central office), never by the payer
+ *  and never by the person who issued the payment order. */
+function canConfirm(o) {
+  if (!['ordered', 'unconfirmed', 'partial'].includes(o.status) || !can('approve')) return false;
+  if (o.createdBy && o.createdBy === S.role.user) return false;
+  const type = scopeType();
+  if (type === 'republic') return true;
+  if (type === 'region') return o.to === scopeId() && o.from !== scopeId();
+  return false;
+}
 function action(o) {
-  if (['pending', 'overdue'].includes(o.status) && can('edit')) return `<button class="btn sm" data-ob="order:${esc(o.id)}">${t('createOrder')}</button>`;
+  if (canOrder(o)) return `<button class="btn sm" data-ob="order:${esc(o.id)}">${t('createOrder')}</button>`;
   if (['ordered', 'unconfirmed', 'partial'].includes(o.status) && can('approve')) {
-    const self = o.createdBy && o.createdBy === S.role.user;
-    return `<button class="btn sm primary" data-ob="bank:${esc(o.id)}" ${self ? `disabled title="${esc(t('sod'))}"` : ''}>${t('attachBank')}</button>`;
+    return canConfirm(o) ? `<button class="btn sm primary" data-ob="bank:${esc(o.id)}">${t('attachBank')}</button>`
+      : `<button class="btn sm primary" disabled title="${esc(t('sod'))}">${t('attachBank')}</button>`;
   }
   return '';
 }
+const usedRefs = () => new Set(OBLIGATIONS.flatMap((x) => [x.bankRef, ...(x.receipts || []).map((r) => r.reference)]).filter(Boolean));
 
 export function mount(el, rerender) {
   wire(el, 'transfers', rerender, ({ name, value }) => { if (name === 'trSt') { F('transfers').st = value; S.pages.transfers = 0; rerender(); } });
@@ -62,26 +74,33 @@ export function mount(el, rerender) {
     const b = e.target.closest('[data-ob]'); if (!b) return;
     const [act, id] = b.dataset.ob.split(':');
     const o = obligations().find((x) => x.id === id);
+    if (!o) return;
     if (act === 'order') {
+      if (!canOrder(o)) return;
       o.orderNo = `PT-${Math.floor(1000 + Math.random() * 8999)}`; o.orderDate = new Date(); o.createdBy = S.role.user;
       o.status = o.dueDate < TODAY ? 'unconfirmed' : 'ordered';
       log('order', 'Toʻlov topshiriqnomasi yaratildi', o.id, o.orderNo);
     } else {
-      drawer(t('attachBank'), `<form id="receipt"><label class="field">${t('bank')} · №<input name="ref" required maxlength="80"></label><label class="field">${t('date')}<input type="date" name="day" required></label><label class="field">${t('amount')} · ${t('sum')}<input type="number" min="0.01" step="0.01" name="amount" required></label><button class="btn primary" type="submit">${t('save')}</button></form>`);
+      if (!canConfirm(o)) { toast(t('sod'), 'bad'); return; }
+      const left = Math.round((o.amount - o.paid) * 100) / 100;
+      drawer(t('attachBank'), `<form id="receipt"><label class="field">${t('bank')} · №<input name="ref" required maxlength="80"></label><label class="field">${t('date')}<input type="date" name="day" required></label><label class="field">${t('amount')} · ${t('sum')}<input type="number" min="0.01" max="${left}" step="0.01" name="amount" value="${left}" required></label><button class="btn primary" type="submit">${t('save')}</button></form>`);
       const form = document.getElementById('receipt');
       form.elements.ref.focus();
       form.onsubmit = event => {
         event.preventDefault();
         const reference = form.elements.ref.value.trim();
-        if (!reference || o.receipts?.some(r => r.reference === reference) || o.bankRef === reference) {
-          toast(t('duplicate'), 'bad'); return;
-        }
+        // one bank operation confirms one obligation only
+        if (!reference || usedRefs().has(reference)) { toast(t('duplicate'), 'bad'); return; }
         const amount = form.elements.amount.valueAsNumber;
-        o.bankDate = new Date(form.elements.day.value + 'T00:00:00');
+        if (!canConfirm(o) || !(amount > 0) || amount > o.amount - o.paid + 0.005) { toast(t('badConfirm'), 'bad'); return; }
+        const day = new Date(form.elements.day.value + 'T00:00:00');
+        if (Number.isNaN(+day) || day > new Date()) { toast(t('badConfirm'), 'bad'); return; }
+        o.bankDate = day;
         (o.receipts ||= []).push({reference, amount, date: o.bankDate});
         o.bankRef = reference;
         o.paid = Math.round((o.paid + amount) * 100) / 100;
         o.status = o.paid < o.amount ? 'partial' : o.bankDate <= o.dueDate ? 'done' : 'doneLate';
+        o.overdueDays = o.status === 'done' ? 0 : workdaysBetween(o.dueDate, o.status === 'doneLate' ? o.bankDate : TODAY);
         log('confirm', String(amount), o.id, reference);
         closeDrawer(); resetCache(); toast(t('actionLogged')); rerender();
       };

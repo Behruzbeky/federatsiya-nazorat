@@ -11,21 +11,51 @@ const baseline = Object.fromEntries(Object.entries(tables).map(([name, rows]) =>
 const key = 'federatsiya.presentation.v1';
 const events = [];
 const revive = (_, value) => typeof value === 'string' && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(value) ? new Date(value) : value;
-const state = JSON.parse(localStorage.getItem(key) || 'null', revive);
-if (state) {
-  for (const [name, rows] of Object.entries(tables)) {
-    const existing = new Map(rows.map(row => [rowKey(name,row), row]));
-    const added = [];
-    for (const row of state[name] || []) {
-      if (existing.has(rowKey(name,row))) Object.assign(existing.get(rowKey(name,row)), row);
-      else added.push(row);
-    }
-    rows.unshift(...added);
+/** What went wrong with the saved browser copy, if anything: 'corrupt' (unreadable, set aside) or 'full' (not saved). */
+export let storageProblem = null;
+const isRow = (row) => row && typeof row === 'object' && typeof row.id === 'string';
+const isSeries = (a) => Array.isArray(a) && a.every(Number.isFinite);
+/** Accept a saved copy only if every part has the expected shape; a bad copy must never stop the app from opening. */
+function valid(state) {
+  if (!state || typeof state !== 'object') return false;
+  for (const name of Object.keys(tables)) if (state[name] !== undefined && !(Array.isArray(state[name]) && state[name].every(isRow))) return false;
+  if (state.events !== undefined && !(Array.isArray(state.events) && state.events.every(e => e && e.at instanceof Date))) return false;
+  if (state.agg !== undefined) {
+    if (typeof state.agg !== 'object' || !state.agg) return false;
+    for (const [id, a] of Object.entries(state.agg)) if (!AGG[id] || !isSeries(a?.charged) || !isSeries(a?.received)) return false;
   }
-  for (const m of MEMBERS) if (!m.cardNo) m.cardNo = nextCardNumber(m.region);
-  Object.assign(AGG, state.agg);
-  events.push(...state.events);
-  AUDIT.unshift(...events);
+  return true;
+}
+function setAside(raw) {
+  try { localStorage.setItem(key + '.broken', raw); localStorage.removeItem(key); } catch (e) { /* storage unavailable */ }
+  storageProblem = 'corrupt';
+}
+let raw = null, state = null;
+try { raw = localStorage.getItem(key); } catch (e) { /* storage blocked */ }
+if (raw) {
+  try { state = JSON.parse(raw, revive); } catch (e) { state = null; }
+  if (!valid(state)) { setAside(raw); state = null; }
+}
+if (state) {
+  try {
+    for (const [name, rows] of Object.entries(tables)) {
+      const existing = new Map(rows.map(row => [rowKey(name,row), row]));
+      const added = [];
+      for (const row of state[name] || []) {
+        if (existing.has(rowKey(name,row))) Object.assign(existing.get(rowKey(name,row)), row);
+        else added.push(row);
+      }
+      rows.unshift(...added);
+    }
+    for (const m of MEMBERS) if (!m.cardNo) m.cardNo = nextCardNumber(m.region);
+    for (const [id, a] of Object.entries(state.agg || {})) AGG[id] = a;
+    events.push(...(state.events || []));
+    AUDIT.unshift(...events);
+  } catch (e) {
+    // half-applied copy: set it aside and start again from the clean demo data
+    setAside(raw);
+    location.reload();
+  }
 }
 
 export function districtSplit(amount, societyIds, month) {
@@ -86,5 +116,14 @@ export function saveLocal(event) {
   for (const [name, rows] of Object.entries(tables)) {
     changes[name] = rows.filter(row => baseline[name].get(rowKey(name,row)) !== JSON.stringify(row));
   }
-  localStorage.setItem(key, JSON.stringify({ ...changes, agg: AGG, events }));
+  try {
+    localStorage.setItem(key, JSON.stringify({ ...changes, agg: AGG, events }));
+    if (storageProblem === 'full') storageProblem = null;
+    return true;
+  } catch (e) {
+    // quota exceeded or storage blocked: the change stays on screen but is NOT saved; say so instead of failing silently
+    storageProblem = 'full';
+    document.dispatchEvent(new CustomEvent('fn-storage', { detail: 'full' }));
+    return false;
+  }
 }

@@ -13,7 +13,7 @@ function build() {
     const [e, tone] = level(o.overdueDays);
     out.push({ id: o.id, tone, ic: 'clock', title: `${t('a_overdue')}: ${orgName(o.from)} → ${orgName(o.to)}`, text: `${mon(o.month)} · ${o.pct}% · ${t('left')} ${num(o.amount - o.paid)} ${t('sum')} · ${o.overdueDays} ${t('days')}`, who: t(e), due: o.dueDate, go: `transfers?st=all&q=${o.id}` });
   });
-  bank().filter((b) => b.status === 'unclear').forEach((b) => out.push({ id: b.id, tone: 'warn', ic: 'bank', title: `${t('a_unclear')}: ${b.id}`, text: `${b.payer} · ${num(b.amount)} ${t('sum')} · ${byId[b.society].name}`, who: t('r_acc'), due: b.date, go: `bank?q=${b.id}` }));
+  bank().filter((b) => b.status === 'unclear').forEach((b) => out.push({ id: b.id, tone: 'warn', ic: 'bank', title: `${t('a_unclear')}: ${b.id}`, text: `${b.payer} · ${num(b.amount)} ${t('sum')} · ${byId[b.society]?.name || t('unclear')}`, who: t('r_acc'), due: b.date, go: `bank?q=${b.id}` }));
   registers().filter((r) => !r.submitted && r.due < TODAY).forEach((r) => out.push({ id: `REG-${r.org}-${r.month}`, tone: 'bad', ic: 'reports', title: `${t('a_register')}: ${orgName(r.org)}`, text: `${mon(r.month)} 2026 · ${t('due')} ${date(r.due)}`, who: t('r_chair'), due: r.due, go: `reports?m=${r.month}` }));
   const soon = nthWorkday(MONTHS - 1, 5);
   out.push({ id: 'SOON-1', tone: 'info', ic: 'calendar', title: `${t('a_soon')}: 20/10 · ${mon(MONTHS - 1)}`, text: `${t('due')} ${date(soon)} · ${t('e1')}`, who: t('r_acc'), due: soon, go: 'transfers?st=open' });

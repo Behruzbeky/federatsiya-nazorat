@@ -1,12 +1,13 @@
 import { t } from '../i18n.js';
 import { table, esc, dtime, icon, downloadCSV, kpi, num } from '../ui.js';
-import { S } from '../store.js';
+import { S, can } from '../store.js';
 import { AUDIT } from '../data.js';
 import { F, wire, opt } from './_common.js';
 
 const KINDS = ['login', 'import', 'confirm', 'order', 'member', 'rule', 'register', 'task'];
 let rows = [];
 export function render() {
+  if (!can('audit')) return `<div class="page-h"><div><h1>${t('audit')}</h1></div></div><div class="note">${icon('lock', 16)}<span>${t('readOnly')}</span></div>`;
   const f = F('audit', { q: '', kind: '' });
   const q = f.q.trim().toLowerCase();
   rows = AUDIT.filter((a) => (!f.kind || a.kind === f.kind) && (!q || `${a.user} ${a.text} ${a.obj} ${a.basis}`.toLowerCase().includes(q)));
@@ -32,6 +33,7 @@ export function render() {
       ${table(rows, cols, { page: S.pages.audit || 0, id: 'audit', size: 25 })}</section>`;
 }
 export function mount(el, rerender) {
+  if (!can('audit')) return;
   wire(el, 'audit', rerender);
   el.querySelector('#aExport').addEventListener('click', () => downloadCSV('audit-jurnali.csv', ['Vaqt', 'Foydalanuvchi', 'Amal', 'Tur', 'Obyekt', 'Asos', 'IP'], rows.map((a) => [dtime(a.at), a.user, a.text, a.kind, a.obj, a.basis, a.ip])));
 }

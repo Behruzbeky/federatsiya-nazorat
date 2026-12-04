@@ -1,10 +1,12 @@
 // Boot, login (role + 2FA), shell, hash router, global search and event delegation.
 import { t, setLang, getLang } from './i18n.js';
-import { icon, esc, segmented, syncSegments, closeDrawer, themeBtn } from './ui.js';
-import { S, ROLES, metrics, bank, members, societies, resetCache, log, orgName, regionName } from './store.js';
+import { icon, esc, segmented, syncSegments, closeDrawer, themeBtn, toast } from './ui.js';
+import { storageProblem } from './local-records.js';
+import { S, ROLES, metrics, bank, members, societies, resetCache, log, orgName, regionName, can } from './store.js';
 
 const $ = (s) => document.querySelector(s);
-const NAV = ['dashboard', 'members', 'fees', 'bank', 'distribution', 'transfers', 'groups', 'contacts', 'reconciliation', 'reports', 'alerts', 'audit', 'settings'];
+const ALL_NAV = ['dashboard', 'members', 'fees', 'bank', 'distribution', 'transfers', 'groups', 'contacts', 'reconciliation', 'reports', 'alerts', 'audit', 'settings'];
+const navFor = () => ALL_NAV.filter((n) => n !== 'audit' || can('audit'));
 const modules = {};
 const load = (name) => modules[name] || (modules[name] = import(`./modules/${name}.js`));
 
@@ -20,7 +22,7 @@ function applyStatic() {
 const langSeg = () => segmented('lang', [['uz', 'Oʻz'], ['ru', 'Ру'], ['en', 'En']], getLang());
 
 /* ---------------- Login ---------------- */
-let pickedRole = ROLES[0];
+let pickedRole = ROLES.find((r) => r.id === 'head');
 function renderRoles() {
   $('#roleList').innerHTML = ROLES.map((r) => `<button type="button" class="role ${r.id === pickedRole.id ? 'on' : ''}" data-role="${r.id}">${esc(t(r.key))}<small>${esc(scopeLabel(r))}</small></button>`).join('');
 }
@@ -55,7 +57,7 @@ function logout() {
 function renderShell() {
   const m = metrics();
   const alertsN = m.overdue.length + bank().filter((b) => b.status === 'unclear').length;
-  $('#rail').innerHTML = `<img class="logo" src="assets/logo-256.webp" alt="" width="44" height="44">${NAV.map((n, i) =>
+  $('#rail').innerHTML = `<img class="logo" src="assets/logo-256.webp" alt="" width="44" height="44">${navFor().map((n, i) =>
     `${n === 'reports' ? '<span class="div"></span>' : ''}<a href="#/${n}" class="${S.page === n ? 'on' : ''}" aria-current="${S.page === n ? 'page' : 'false'}" data-label="${esc(t(n))}" aria-label="${esc(t(n))}">${icon(n, 19)}<span class="nav-name">${esc(t(n))}</span>${n === 'alerts' && alertsN ? `<span class="badge">${alertsN > 99 ? '99+' : alertsN}</span>` : ''}</a>`).join('')}
     <span class="sep"></span><a href="#" data-action="logout" data-label="${esc(t('logout'))}" aria-label="${esc(t('logout'))}">${icon('logout', 19)}<span class="nav-name">${esc(t('logout'))}</span></a>`;
   const initials = S.role.user.split(/[ .]+/).filter(Boolean).map((p) => p[0]).join('').slice(0, 2);
@@ -71,7 +73,7 @@ async function route() {
   if (!S.role) return;
   closeDrawer();
   const name = (location.hash.replace('#/', '') || 'dashboard').split('?')[0];
-  S.page = NAV.includes(name) ? name : 'dashboard';
+  S.page = navFor().includes(name) ? name : 'dashboard';
   const params = new URLSearchParams(location.hash.split('?')[1] || '');
   const keys = {distribution:['ref','rule'], transfers:['st','q','soc','m'], bank:['soc','m','q','st'], members:['q'], contacts:['soc']}[S.page] || [];
   const selected = Object.fromEntries(keys.filter(key => params.has(key)).map(key => [key,params.get(key)]));
@@ -177,6 +179,8 @@ function wire() {
 }
 
 applyStatic(); wireLogin(); wire();
+if (storageProblem === 'corrupt') toast(t('storageCorrupt'), 'bad');
+document.addEventListener('fn-storage', () => toast(t('storageFull'), 'bad'));
 // segment indicators are measured in px — re-measure once Poppins has loaded
 if (document.fonts) document.fonts.ready.then(() => syncSegments());
 let saved = null;

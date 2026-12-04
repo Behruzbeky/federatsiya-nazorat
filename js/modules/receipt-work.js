@@ -1,15 +1,16 @@
 import { t } from '../i18n.js';
 import { drawer, closeDrawer, esc, num, toast } from '../ui.js';
-import { bank, members, societies, S, log, resetCache, can } from '../store.js';
-import { AGG, OBLIGATIONS, MEMBERS, byId } from '../data.js';
+import { bank, members, societies, S, log, resetCache, can, scopeType, scopeId, regionName } from '../store.js';
+import { AGG, OBLIGATIONS, MEMBERS, REGIONS, byId } from '../data.js';
 import { allocations, isClosed, autoAllocate } from '../local-records.js';
 import { opt } from './_common.js';
 
 const categories = ['memberDues','sponsor','grant','aid','loanAid','otherReceipt'];
+const directRegions = () => scopeType() === 'republic' ? REGIONS : scopeType() === 'region' ? REGIONS.filter(g => g.id === scopeId()) : [];
 const balance = r => Math.round((r.amount - (r.payroll || []).reduce((s,l)=>s+l.amount,0))*100)/100;
 export function receiptActions(r) {
   if (!can('edit') || !r.kind || r.status !== 'matched' || isClosed(r.society,r.month)) return '';
-  return (r.kind === 'memberDues' ? '<button class="btn sm" data-pay="'+esc(r.id)+'">'+t('payroll')+'</button>' : '') +
+  return (r.kind === 'memberDues' && r.society ? '<button class="btn sm" data-pay="'+esc(r.id)+'">'+t('payroll')+'</button>' : '') +
     '<button class="btn sm" data-fix="'+esc(r.id)+'">'+t('correct')+'</button>';
 }
 
@@ -56,23 +57,31 @@ function correction(r, rerender) {
   const obligations=a ? OBLIGATIONS.filter(o=>o.allocationId===a.id || (!o.allocationId && a.id===r.id && ['region','center'].some(k=>o.id===r.id+'-'+k))) : [];
   drawer(t('correct')+' · '+r.id,`<p>${esc(r.payer)} · ${num(r.amount)} · ${esc(t(r.kind))}</p>
     <p>${t('reversalHint')} ${t('paid')}: ${num(obligations.reduce((s,o)=>s+o.paid,0))}</p>
-    <form id="fixReceipt"><label class="field">${t('society')}<select name="society">${societies().map(s=>opt(s.id,s.name,r.society)).join('')}</select></label>
+    <form id="fixReceipt"><label class="field">${t('society')}<select name="society">${societies().map(s=>opt(s.id,s.name,r.society)).join('')}${directRegions().map(g=>opt(g.id,t('to_region')+' — '+regionName(g.id)+' (36%)',r.society?'':r.region)).join('')}</select></label>
     <label class="field">${t('kind')}<select name="kind">${categories.map(k=>opt(k,t(k),r.kind)).join('')}</select></label>
     <label class="field">${t('reason')}<input name="reason" required maxlength="200"></label><button class="btn primary">${t('save')}</button></form>
     <ul>${(r.corrections||[]).map(c=>'<li>'+esc(c.at.toLocaleDateString())+' · '+esc(c.user)+' · '+esc(c.reason)+'</li>').join('')}</ul>`);
   document.querySelector('#fixReceipt').onsubmit=e=>{
     e.preventDefault(); const f=Object.fromEntries(new FormData(e.currentTarget));
-    if (!f.reason.trim() || (r.society===f.society && r.kind===f.kind)) return;
-    if(isClosed(f.society,r.month)||isClosed(r.society,r.month)){toast(t('periodLocked'),'bad');return;}
-    const old={society:r.society,kind:r.kind,payroll:r.payroll||[]};
+    // 1) validate everything first: nothing is changed unless the whole correction can be applied
+    const org=byId[f.society];
+    const allowed=org && (org.societies ? directRegions().includes(org) : societies().includes(org));
+    if(!allowed || !categories.includes(f.kind) || !f.reason.trim()){toast(t('invalidRow'),'bad');return;}
+    const target=org.societies ? {society:'',region:org.id} : {society:org.id,region:org.region};
+    if(target.society===r.society && target.region===r.region && f.kind===r.kind) return;
+    if((target.society && isClosed(target.society,r.month)) || (r.society && isClosed(r.society,r.month))){toast(t('periodLocked'),'bad');return;}
+    // money already transferred under the current split must not be demanded twice: correct the transfer first
+    if(obligations.some(o=>o.paid>0)){toast(t('resplitPaid'),'bad');return;}
+    // 2) apply
+    const old={society:r.society,region:r.region,kind:r.kind,payroll:r.payroll||[]};
     for(const l of old.payroll){const m=MEMBERS.find(m=>m.id===l.member);if(m)m.payrollCredit=Math.max(0,Math.round(((m.payrollCredit||0)-l.amount)*100)/100);}
     r.payroll=[];
-    if(a){a.voided=true; a.voidReason=f.reason; for(const o of obligations){o.originalAmount=o.amount;o.amount=0;o.status=o.paid?'credit':'voided';o.overdueDays=0;}}
-    if(r.kind==='memberDues') AGG[r.society].received[r.month]-=r.amount;
-    r.society=f.society;r.region=byId[f.society].region;r.kind=f.kind;
-    if(r.kind==='memberDues') AGG[r.society].received[r.month]+=r.amount;
-    (r.corrections ||= []).push({at:new Date(),user:S.role.user,reason:f.reason,old,society:r.society,kind:r.kind});
-    log('confirm',t('correct')+' · '+t(old.kind)+' → '+t(r.kind),r.id,old.society+' → '+r.society+' · '+f.reason);
+    if(a){a.voided=true; a.voidReason=f.reason; for(const o of obligations){o.originalAmount=o.amount;o.amount=0;o.status='voided';o.overdueDays=0;}}
+    if(old.kind==='memberDues' && old.society) AGG[old.society].received[r.month]-=r.amount;
+    r.society=target.society;r.region=target.region;r.kind=f.kind;
+    if(r.kind==='memberDues' && r.society) AGG[r.society].received[r.month]+=r.amount;
+    (r.corrections ||= []).push({at:new Date(),user:S.role.user,reason:f.reason,old,society:r.society,region:r.region,kind:r.kind});
+    log('confirm',t('correct')+' · '+t(old.kind)+' → '+t(r.kind),r.id,(old.society||old.region)+' → '+(r.society||r.region)+' · '+f.reason);
     const split=autoAllocate(r,S.role.user);
     if(split) log('rule',`Ajratma avtomatik hisoblandi (${split.rule})`,r.id,split.basis);
     resetCache();closeDrawer();rerender();

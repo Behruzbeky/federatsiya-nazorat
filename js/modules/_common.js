@@ -18,10 +18,11 @@ export function wire(el, mod, rerender, onSeg) {
     if (c) { S.filters[c.dataset.clearDrill] = null; S.pages[c.dataset.clearDrill] = 0; rerender(); }
   });
   el.querySelectorAll('[data-f]').forEach((inp) => {
-    const apply = () => { F(mod)[inp.dataset.f] = inp.value; S.pages[mod] = 0; rerender(); };
+    const apply = () => { F(mod)[inp.dataset.f] = inp.value; S.pages[mod] = 0; return Promise.resolve(rerender()); };
     if (inp.tagName === 'SELECT') inp.addEventListener('change', apply);
     else {
-      let tm; inp.addEventListener('input', () => { clearTimeout(tm); tm = setTimeout(() => { apply(); const n = document.querySelector(`[data-f="${inp.dataset.f}"]`); if (n) { n.focus(); n.setSelectionRange(n.value.length, n.value.length); } }, 180); });
+      // the page is re-rendered asynchronously: put the cursor back into the NEW field once it exists
+      let tm; inp.addEventListener('input', () => { clearTimeout(tm); tm = setTimeout(() => { apply().then(() => { const n = document.querySelector(`[data-f="${inp.dataset.f}"]`); if (n && document.activeElement !== n) { n.focus(); n.setSelectionRange(n.value.length, n.value.length); } }); }, 180); });
     }
   });
   segHandler = onSeg ? (e) => { if (S.page === mod) onSeg(e.detail); } : null;
