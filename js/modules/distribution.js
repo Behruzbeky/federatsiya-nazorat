@@ -39,7 +39,7 @@ export function render() {
     ${receipt && rule.parts ? `<label class="field">${t('basis')}<input id="rateBasis" maxlength="180" value="${esc(manual ? prior.basis : f.rateBasis || '')}" ${manual?'readonly':''} required></label><label class="field">${t('validFrom')}<input id="rateDate" type="date" value="${esc(manual ? prior.effective : f.rateDate || '')}" ${manual?'readonly':''} required></label>` : ''}
     ${result}
     ${!res.blocked ? `<div class="card-a" style="margin-top:14px">${already ? `<div class="note bad" style="margin:0;flex:1">${icon('lock', 16)}<span>${esc(f.ref)}: ${t('blocked_redistribution').split(':')[0]} — ${date(already.at)}</span></div>`
-    : can('edit') || can('approve') ? `<button class="btn primary" id="dSave" ${receipt && receipt.society && !isClosed(receipt.society,receipt.month) && f.rule === "R-5.9" ? "" : "disabled"}>${icon('check', 15)} ${t(prior?.auto ? 'resplit' : 'save')}</button>` : `<span class="muted small">${t('readOnly')}</span>`}</div>` : ''}`);
+    : can('edit') ? `<button class="btn primary" id="dSave" ${receipt && receipt.society && !isClosed(receipt.society,receipt.month) && f.rule === "R-5.9" ? "" : "disabled"}>${icon('check', 15)} ${t(prior?.auto ? 'resplit' : 'save')}</button>` : `<span class="muted small">${t('readOnly')}</span>`}</div>` : ''}`);
 
   const examples = card('Ustav · Tartib', `<div class="tbl-wrap"><table class="tbl"><thead><tr><th>${t('source')}</th><th>${t('ruleVer')}</th><th>${t('basis')}</th><th>%</th></tr></thead><tbody>
     ${RULES.map((r) => `<tr><td class="wrap">${esc(t(SRC.find((s) => s[0] === r.id)[1]))}</td><td class="mono">${r.ver}</td><td>${esc(r.basis)}</td><td>${r.parts ? r.parts.map(([key,pct]) => key === 'groups' ? '≥10' : key === (r.id === 'R-5.9' ? 'society' : 'region') ? '≤'+pct : pct).join('/') : '—'}</td></tr>`).join('')}</tbody></table></div>
@@ -68,6 +68,7 @@ export function mount(el, rerender) {
   if (rateField) rateField.onchange = () => { F('distribution').groupRate = rateField.value; rerender(); };
   const b = el.querySelector('#dSave');
   if (b) b.addEventListener('click', () => {
+    if (!can('edit')) return;
     const f = F('distribution');
     const receipt = bank().find(row => row.id === f.ref && row.kind === 'memberDues' && row.status === 'matched');
     const current = saved.find(a => a.ref === receipt?.id && !a.voided);

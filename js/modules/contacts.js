@@ -26,7 +26,7 @@ export function mount(el,rerender){
   edit.onclick=()=>{
     drawer(org.name,`<form id="orgContactForm">${['officer','phone','email','workAddress'].map(k=>'<label class="field">'+t(k)+'<input name="'+k+'" maxlength="180" type="'+(k==='email'?'email':k==='phone'?'tel':'text')+'" value="'+esc(person[k]||'')+'"></label>').join('')}<button class="btn primary">${t('save')}</button></form>`);
     document.querySelector('#orgContactForm').onsubmit=e=>{
-      e.preventDefault();const values=Object.fromEntries(new FormData(e.currentTarget));
+      e.preventDefault();if(!can('edit'))return;const values=Object.fromEntries(new FormData(e.currentTarget));
       if(!person.id){person.id=org.id;districtContacts.push(person);}
       for(const [k,v] of Object.entries(values))person[k]=v.trim();
       log('register',t('contactInfo'),org.id);closeDrawer();rerender();

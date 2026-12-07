@@ -65,6 +65,7 @@ function splitCSV(line, delimiter) {
 }
 
 function importCSV(text) {
+  if (!can('edit')) return;
   const known = new Set(BANK.map((b) => b.id));
   const byAcc = new Map(SOCIETIES.map((s) => [s.account, s]));
   let n = 0, d = 0, bad = 0, auto = 0;
@@ -110,13 +111,14 @@ export function mount(el, rerender) {
   el.querySelector('#bExport').addEventListener('click', () => downloadCSV('bank-tushumlari.csv', ['TXN', 'Sana', 'Toʻlovchi', 'Hisob', 'Jamiyat', 'Summa', 'Holat'],
     rows.map((b) => [b.id, date(b.date), b.payer, b.account, (byId[b.society]?.name || t("unclear")), b.amount, b.status])));
   el.addEventListener('click', (e) => {
-    const a = e.target.closest('[data-assign]'); if (!a) return;
+    const a = e.target.closest('[data-assign]'); if (!a || !can('edit')) return;
     const b = bank().find((x) => x.id === a.dataset.assign && x.status === 'unclear');
     drawer(`${t('assign')} · ${b.id}`, `<dl class="kv"><dt>${t('payer')}</dt><dd>${esc(b.payer)}</dd><dt>${t('amount')}</dt><dd>${num(b.amount)} ${t('sum')}</dd><dt>${t('purpose')}</dt><dd>${esc(b.purpose)}</dd></dl>
       <label class="field"><span>${t('society')}</span><select id="asSoc">${societies().map((s) => opt(s.id, `${s.name} — ${regionName(s.region)}`, b.society)).join('')}${directRegions().map((r) => opt(r.id, `${t('to_region')} — ${regionName(r.id)} (36%)`, '')).join('')}</select></label>
       <label class="field"><span>${t("kind")}</span><select id="receiptKind" required><option value="">—</option>${["memberDues","sponsor","grant","aid","loanAid","otherReceipt"].map(k => opt(k,t(k),"")).join("")}</select></label><label class="field"><span>${t('basis')}</span><input id="asBasis" placeholder="Toʻlovchi bilan aniqlashtirildi, xat №…"></label>
       <button class="btn primary block" id="asOk">${icon('check', 16)} ${t('save')}</button>`);
     document.getElementById('asOk').onclick = () => {
+      if (!can('edit')) return;
       const field = document.getElementById('receiptKind');
       if (!field.reportValidity()) return;
       if(isClosed(document.getElementById('asSoc').value,b.month)){toast(t('periodLocked'),'bad');return;}

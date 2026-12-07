@@ -1,6 +1,6 @@
 import { t, mon } from '../i18n.js';
 import { esc, num, icon, date, segmented, drawer, closeDrawer, toast, kpi, drillAttr } from '../ui.js';
-import { obligations, bank, registers, S, orgName, log } from '../store.js';
+import { obligations, bank, registers, S, orgName, log, canCloseTask } from '../store.js';
 import { AUDIT, TODAY, MONTHS, nthWorkday, byId } from '../data.js';
 import { F, wire } from './_common.js';
 
@@ -36,18 +36,19 @@ export function render() {
     <section class="card"><div class="toolbar">${segmented('alTab', [['open', t('open')], ['closed', t('closed')]], f.tab)}</div>
       ${list.length ? list.map((x) => `<div class="task ${closed.has(x.id) ? 'done' : x.tone}"><span class="ti">${icon(closed.has(x.id) ? 'check' : x.ic, 16)}</span>
         <div class="drill"${drillAttr(x.go, x.title)}><b>${esc(x.title)}</b><p>${esc(x.text)}</p><p>${t('assignee')}: <b style="font-size:12px">${esc(x.who)}</b>${closed.has(x.id) ? ` · ${t('measures')}: ${esc(closed.get(x.id).measures)} · ${date(closed.get(x.id).at)}` : ''}</p></div>
-        ${closed.has(x.id) ? '' : `<button class="btn sm" data-close="${esc(x.id)}">${t('closeTask')}</button>`}</div>`).join('') : `<p class="muted">${t('noData')}</p>`}</section>`;
+        ${closed.has(x.id) || !canCloseTask() ? '' : `<button class="btn sm" data-close="${esc(x.id)}">${t('closeTask')}</button>`}</div>`).join('') : `<p class="muted">${t('noData')}</p>`}</section>`;
 }
 
 export function mount(el, rerender) {
   wire(el, 'alerts', rerender, ({ name, value }) => { if (name === 'alTab') { F('alerts').tab = value; rerender(); } });
   el.addEventListener('click', (e) => {
-    const b = e.target.closest('[data-close]'); if (!b) return;
+    const b = e.target.closest('[data-close]'); if (!b || !canCloseTask()) return;
     const x = list.find((y) => y.id === b.dataset.close);
     drawer(t('closeTask'), `<p><b>${esc(x.title)}</b></p><p class="muted small">${esc(x.text)}</p>
       <label class="field"><span>${t('measures')}</span><input id="meas" placeholder="Qarzdor bilan uchrashuv, toʻlov jadvali…"></label>
       <button class="btn primary block" id="measOk">${icon('check', 16)} ${t('save')}</button>`);
     document.getElementById('measOk').onclick = () => {
+      if (!canCloseTask()) return;
       const measures = document.getElementById('meas').value || '—';
       closed.set(x.id, { measures, at: new Date(), by: S.role.user });
       log('task', 'Topshiriq yopildi', x.id, measures);

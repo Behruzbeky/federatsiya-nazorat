@@ -1,5 +1,5 @@
 import {t,mon} from '../i18n.js';
-import {societies,bank,obligations,can,S,log} from '../store.js';
+import {societies,bank,obligations,can,canReopen,S,log} from '../store.js';
 import {MONTHS,YEAR,AGG} from '../data.js';
 import {closings} from '../local-records.js';
 import {F,opt,wire} from './_common.js';
@@ -34,14 +34,14 @@ export function render(){
     <form id="periodAction"><p>${closed?t('periodLocked')+' · '+esc(closed.user)+' · '+closed.at.toLocaleDateString():t('noClosure')}</p>
     <label class="field">${t('controlTotal')}<input name="control" type="number" min="0" step="0.01" required value="${closed?.control??''}" ${closed?'readonly':''}></label>
     <p id="variance" aria-live="polite"></p>${closed?'<label class="field">'+t('reason')+'<input name="reason" required></label>':''}
-    ${can('approve')?'<button class="btn primary">'+t(closed?'reopenPeriod':'closePeriod')+'</button>':''}</form>`)}`;
+    ${(closed?canReopen():can('approve'))?'<button class="btn primary">'+t(closed?'reopenPeriod':'closePeriod')+'</button>':''}</form>`)}`;
 }
 export function mount(el,rerender){
   wire(el,'reconciliation',rerender);const form=el.querySelector('#periodAction');if(!form)return;
   const {org,month,stats,closed,unclear}=selection();
   form.elements.control.oninput=()=>{el.querySelector('#variance').textContent=t('k_discrep')+': '+num(Number(form.elements.control.value)-stats.total);};
   form.onsubmit=e=>{
-    e.preventDefault();if(!can('approve'))return;
+    e.preventDefault();if(closed?!canReopen():!can('approve'))return;
     const control=form.elements.control.valueAsNumber;
     if(closed){const reason=form.elements.reason.value.trim();if(!reason)return;closed.reopened={at:new Date(),user:S.role.user,reason};log('register',t('reopenPeriod'),closed.id,reason);}
     else{

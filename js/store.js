@@ -20,6 +20,10 @@ export const S = { role: null, page: 'dashboard', pages: {}, filters: {}, tasks:
 export const can = (p) => !!S.role && S.role.perms.includes(p);
 export const scopeType = () => (S.role ? S.role.scope[0] : 'republic');
 export const scopeId = () => (S.role ? S.role.scope[1] : null);
+// Re-opening a closed month is done one level above the society that closed it (region or republic).
+export const canReopen = () => can('approve') && ['republic', 'region'].includes(scopeType());
+// Tasks are closed by people who act on them: data entry or approval roles, not support group heads.
+export const canCloseTask = () => can('edit') || can('approve');
 
 export function inScope(o) {
   const [type, id] = S.role ? S.role.scope : ['republic'];

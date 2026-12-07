@@ -1,4 +1,5 @@
 import {actions,wireCard} from '../contact-card.js';
+import { isClosed } from '../local-records.js';
 import { t, mon } from '../i18n.js';
 import { table, pill, esc, money, date, num, short, icon, drawer, closeDrawer, toast, downloadCSV, kpi, pct } from '../ui.js';
 import { members, S, orgName, regionName, scopeType, groups, log, resetCache, can } from '../store.js';
@@ -36,7 +37,7 @@ export function render() {
     { label: t('debtM'), cls: 'r', render: (m) => { const d = memberDebt(m); return d > 0 ? `<b style="color:#ff7b83">${num(d)}</b>` : '<span class="muted">0</span>'; } },
   ];
   return `<div class="page-h"><div><h1>${t('members')}</h1></div>
-    <div class="card-a"><button class="btn" id="mExport">${icon('download', 15)} CSV</button>${can('edit') || can('approve') ? `<button class="btn primary" id="mAdd">${icon('plus', 15)} ${t('add')}</button>` : ''}</div></div>
+    <div class="card-a"><button class="btn" id="mExport">${icon('download', 15)} CSV</button>${can('edit') ? `<button class="btn primary" id="mAdd">${icon('plus', 15)} ${t('add')}</button>` : ''}</div></div>
     <div class="grid g4" style="margin-bottom:14px">
       ${kpi({ label: t('k_members'), value: num(all.length), sub: `${t('active')}: ${num(all.filter((m) => m.status === 'active').length)}`, ic: 'members', drill: 'members', d: { now: all.length, prev: prevAll } })}
       ${kpi({ label: String(YEAR), value: `+${num(fresh)}`, sub: t('joined'), ic: 'up', tone: 'ok', drill: `members?joined=${YEAR}`, d: { now: fresh, prev: prevFresh } })}
@@ -78,6 +79,7 @@ function editContacts(member, rerender) {
   const form = document.querySelector('#contactsForm');
   form.onsubmit = event => {
     event.preventDefault();
+    if (!can('edit')) return;
     for (const field of ['employer','workAddress','address','phone','email']) member[field] = form.elements[field].value.trim();
     log('member',t('contactInfo'),member.id,member.cardNo);
     resetCache(); rerender(); open(member,rerender);
@@ -103,12 +105,14 @@ export function mount(el, rerender) {
     const form = document.querySelector('#newMember');
     form.onsubmit = event => {
       event.preventDefault();
+      if (!can('edit')) return;
       const values = Object.fromEntries(new FormData(form));
       for (const k of ['name','doc','order']) values[k] = values[k].trim();
       if (!values.name || !values.doc || !values.order) return;
       if (MEMBERS.some(m => m.doc.toLowerCase() === values.doc.toLowerCase())) { toast(t('duplicate'),'bad'); return; }
       const group = choices.find(g => g.id === values.group);
       if (!group) return;
+      if (isClosed(group.society, MONTHS - 1)) { toast(t('periodLocked'), 'bad'); return; } // closed month: its figures must not change
       const member = {...values, cardNo:nextCardNumber(group.region), id: 'M-' + crypto.randomUUID(), society: group.society, region: group.region,
         joined: new Date(TODAY), startM: MONTHS-1, paid: 0, due: 1, status:'active', benefit:'', phone:values.phone.trim() || '—', ph:0.5};
       MEMBERS.unshift(member);
