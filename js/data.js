@@ -243,7 +243,7 @@ for (let m = 0; m < MONTHS; m++) {
 // can be drilled down to the bank lines it came from.
 export const BANK = [];
 let tseq = 1;
-const MON_UZ = ['yanvar', 'fevral', 'mart', 'aprel', 'may', 'iyun', 'iyul', 'avgust', 'sentabr', 'oktyabr', 'noyabr'];
+const MON_UZ = ['yanvar', 'fevral', 'mart', 'aprel', 'may', 'iyun', 'iyul', 'avgust', 'sentabr', 'oktyabr', 'noyabr', 'dekabr'];
 const lastDay = (m) => (YEAR === TODAY.getFullYear() && m === TODAY.getMonth() ? TODAY.getDate() : new Date(YEAR, m + 1, 0).getDate());
 for (let m = 0; m < MONTHS; m++) {
   for (const s of SOCIETIES) {
@@ -256,7 +256,7 @@ for (let m = 0; m < MONTHS; m++) {
       const cnt = Math.max(1, Math.round(amt / TARIFF.monthly));
       BANK.push({ id: `TXN${String(60000000 + tseq++)}`, date: new Date(YEAR, m, int(1, lastDay(m))), month: m, amount: amt,
         payer: `${s.name} tayanch guruhi (roʻyxat ${cnt} nafar)`, account: s.account, society: s.id, region: s.region,
-        purpose: `Aʼzolik badali, ${MON_UZ[m]} 2026, ${cnt} aʼzo`, status: 'matched' });
+        purpose: `Aʼzolik badali, ${MON_UZ[m]} ${YEAR}, ${cnt} aʼzo`, status: 'matched' });
     }
   }
 }

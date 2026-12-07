@@ -5,6 +5,7 @@ import { table, pill, esc, num, short, kpi, date, icon, drawer, closeDrawer, toa
 import { bank, S, can, log, resetCache, regionName, societies, scopeType, scopeId } from '../store.js';
 import { BANK, SOCIETIES, REGIONS, AGG, MONTHS, byId, YEAR, TODAY } from '../data.js';
 import { F, wire, opt, drillBar } from './_common.js';
+import { downloadXLSX, printReport } from '../export.js';
 
 let rows = [];
 const directRegions = () => scopeType() === 'republic' ? REGIONS : scopeType() === 'region' ? REGIONS.filter((r) => r.id === scopeId()) : [];
@@ -16,7 +17,7 @@ export function render() {
   rows = base.filter((b) => (f.st === 'all' || b.status === f.st) && (!q || b.id.toLowerCase().includes(q) || b.payer.toLowerCase().includes(q) || (byId[b.society]?.name || t("unclear")).toLowerCase().includes(q)));
   const sum = (st) => base.filter((b) => b.status === st).reduce((s, b) => s + b.amount, 0);
   const cnt = (st) => base.filter((b) => b.status === st).length;
-  const period = f.m === '' ? t('ytd') : `${mon(+f.m)} 2026`;
+  const period = f.m === '' ? t('ytd') : `${mon(+f.m)} ${YEAR}`;
   // a selected month is compared with the month before it
   const prevRc = f.m === '' || +f.m === 0 ? null : bank().filter((b) => b.month === +f.m - 1 && b.status === 'matched' && (!f.region || b.region === f.region) && (!f.soc || b.society === f.soc)).reduce((s, b) => s + b.amount, 0);
   const total = rows.filter((b) => b.status !== 'duplicate').reduce((s, b) => s + b.amount, 0);
@@ -30,7 +31,7 @@ export function render() {
     { label: '', cls: 'r', render: (b) => (b.status === 'unclear' && can('edit') ? `<button class="btn sm" data-assign="${esc(b.id)}">${t('assign')}</button>` : b.kind === 'memberDues' ? `<a class="btn sm" href="#/distribution?rule=${b.society ? 'R-5.9' : 'R-5.10'}&ref=${encodeURIComponent(b.id)}">${t('distribution')}</a>` : '') + receiptActions(b) },
   ];
   const keep = `m=${f.m}&region=${f.region}&soc=${f.soc}`;
-  return `<div class="page-h"><div><h1>${t('bank')}</h1><p>${t('bankOnly')}</p></div><div class="card-a">${can("edit") ? `<button class="btn primary" id="chooseStatement">${icon("upload", 15)} ${t("uploadStatement")}</button>` : ""}<button class="btn" id="bExport">${icon('download', 15)} CSV</button></div></div>
+  return `<div class="page-h"><div><h1>${t('bank')}</h1><p>${t('bankOnly')}</p></div><div class="card-a">${can("edit") ? `<button class="btn primary" id="chooseStatement">${icon("upload", 15)} ${t("uploadStatement")}</button>` : ""}<button class="btn" id="bExport">${icon('download', 15)} Excel</button></div></div>
     ${drillBar('bank')}
     <div class="grid g3" style="margin-bottom:14px">
       ${kpi({ label: `${t('received')} · ${period}`, value: `${short(sum('matched'))} <small>${t('sum')}</small>`, sub: `${num(cnt('matched'))} TXN`, ic: 'bank', tone: 'ok', drill: `bank?st=matched&${keep}`, d: prevRc == null ? null : { now: sum('matched'), prev: prevRc } })}
@@ -48,8 +49,8 @@ export function render() {
       <section class="card"><header class="card-h"><h3>${t('uploadStatement')}</h3></header>
         ${can('edit') ? `<button class="drop" id="drop" type="button">${icon('upload', 22)}<span>${esc(t('dropHint'))}</span></button><input type="file" accept=".csv,text/csv" id="csv" hidden>
         <button class="btn sm" id="sample" style="margin-top:10px">${icon('file', 14)} Namuna CSV</button>` : `<div class="note">${icon('lock', 16)}<span>${t('readOnly')}</span></div>`}
-        <div class="note">${icon('audit', 16)}<span>Har bir tranzaksiya identifikatori saqlanadi — bitta toʻlov ikki marta hisobga olinmaydi. Aniqlanmagan tushumlar «${esc(t('unclear'))}» navbatiga tushadi.</span></div>
-        <div class="note warn">${icon('clock', 16)}<span>2-bosqich: bank API orqali avtomatik olish (kelishuv va xavfsizlik bahosidan soʻng).</span></div>
+        <div class="note">${icon('audit', 16)}<span>${esc(t('bankDedup', { u: t('unclear') }))}</span></div>
+        <div class="note warn">${icon('clock', 16)}<span>${esc(t('bankApi'))}</span></div>
       </section></div>`;
 }
 
@@ -108,8 +109,8 @@ function importCSV(text) {
 export function mount(el, rerender) {
   mountReceiptActions(el,rerender);
   wire(el, 'bank', rerender, ({ name, value }) => { if (name === 'bankSt') { F('bank').st = value; S.pages.bank = 0; rerender(); } });
-  el.querySelector('#bExport').addEventListener('click', () => downloadCSV('bank-tushumlari.csv', ['TXN', 'Sana', 'Toʻlovchi', 'Hisob', 'Jamiyat', 'Summa', 'Holat'],
-    rows.map((b) => [b.id, date(b.date), b.payer, b.account, (byId[b.society]?.name || t("unclear")), b.amount, b.status])));
+  el.querySelector('#bExport').addEventListener('click', () => downloadXLSX('bank-tushumlari', [{ name: t('bank'), header: [t('h_txn'), t('date'), t('payer'), t('account'), `${t('society')} / ${t('region')}`, t('amount'), t('status')],
+    rows: rows.map((b) => [b.id, date(b.date), b.payer, b.account, byId[b.society]?.name || (b.region ? regionName(b.region) : t('unclear')), b.amount, t(b.status)]) }]));
   el.addEventListener('click', (e) => {
     const a = e.target.closest('[data-assign]'); if (!a || !can('edit')) return;
     const b = bank().find((x) => x.id === a.dataset.assign && x.status === 'unclear');

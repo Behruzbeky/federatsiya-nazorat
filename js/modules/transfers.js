@@ -1,8 +1,9 @@
 import { t, mon } from '../i18n.js';
-import { table, pill, esc, num, short, kpi, date, icon, segmented, drawer, closeDrawer, toast, downloadCSV, card, pct } from '../ui.js';
+import { table, pill, esc, num, short, kpi, date, icon, segmented, drawer, closeDrawer, toast, card, pct } from '../ui.js';
 import { obligations, S, can, log, orgName, resetCache, metrics, scopeType, scopeId } from '../store.js';
 import { MONTHS, TODAY, OBLIGATIONS, workdaysBetween } from '../data.js';
 import { F, wire, opt, drillBar } from './_common.js';
+import { downloadXLSX, printReport } from '../export.js';
 
 const BAD = ['overdue', 'partial', 'unconfirmed'];
 let rows = [];
@@ -32,7 +33,7 @@ export function render() {
   const esc4 = `<div class="esc">${['e1', 'e2', 'e3', 'e4'].map((k, i) => `<div><b>${i + 1}</b>${esc(t(k))}</div>`).join('')}</div>
     <div class="note">${icon('lock', 16)}<span>${t('sod')}. ${t('bankOnly')}.</span></div>`;
   return `<div class="page-h"><div><h1>${t('transfers')}</h1><p>${t('obligation')} → ${t('orderNo')} → ${t('bankConf')} → ${t('left')}</p></div>
-    <div class="card-a"><button class="btn" id="tExport">${icon('download', 15)} CSV</button></div></div>
+    <div class="card-a"><button class="btn" id="tExport">${icon('download', 15)} Excel</button></div></div>
     <div class="grid g4" style="margin-bottom:14px">
       ${kpi({ label: t('k_timely'), value: pct(ok / (due.length || 1)), sub: `${num(ok)} / ${num(due.length)}`, ic: 'transfers', tone: 'ok', drill: 'transfers?st=done', d: { now: ok / (due.length || 1), prev: mp.timely, pp: true } })}
       ${kpi({ label: t('k_overdue'), value: num(bad.length), sub: `${short(bad.reduce((s, o) => s + o.amount - o.paid, 0))} ${t('sum')}`, ic: 'clock', tone: 'bad', drill: 'transfers?st=problem', d: { now: bad.length, prev: mp.overdueN, good: 'down' } })}
@@ -108,6 +109,6 @@ export function mount(el, rerender) {
     }
     resetCache(); toast(t('actionLogged')); rerender();
   });
-  el.querySelector('#tExport').addEventListener('click', () => downloadCSV('otkazmalar-nazorati.csv', ['ID', 'Davr', 'Kimdan', 'Kimga', 'Foiz', 'Summa', 'Muddat', 'Topshiriqnoma', 'Bank tasdigʻi', 'Qoldiq', 'Kechikish (ish kuni)', 'Holat'],
-    rows.map((o) => [o.id, mon(o.month), orgName(o.from), orgName(o.to), o.pct, o.amount, date(o.dueDate), o.orderNo || '', o.bankRef || '', o.amount - o.paid, o.overdueDays, o.status])));
+  el.querySelector('#tExport').addEventListener('click', () => downloadXLSX('otkazmalar-nazorati', [{ name: t('transfers'), header: ['ID', t('period'), t('from'), t('to'), t('h_pct'), t('amount'), t('due'), t('h_order'), t('bankConf'), t('left'), t('h_late'), t('status')],
+    rows: rows.map((o) => [o.id, mon(o.month), orgName(o.from), orgName(o.to), o.pct, o.amount, date(o.dueDate), o.orderNo || '', o.bankRef || '', o.amount - o.paid, o.overdueDays, t(o.status)]) }]));
 }

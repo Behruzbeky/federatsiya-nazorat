@@ -126,7 +126,7 @@ function wire() {
     const seg = e.target.closest('[data-seg-v]');
     if (seg) {
       const name = seg.parentElement.dataset.seg;
-      if (name === 'lang') { setLang(seg.dataset.segV); applyStatic(); if (S.role) route(); return; }
+      if (name === 'lang') { setLang(seg.dataset.segV); resetCache(); applyStatic(); if (S.role) route(); return; }
       seg.parentElement.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b === seg)); syncSegments(seg.parentElement.parentElement);
       document.dispatchEvent(new CustomEvent('seg', { detail: { name, value: seg.dataset.segV } }));
       return;

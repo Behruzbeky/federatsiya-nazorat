@@ -1,7 +1,7 @@
 import { t, mon } from '../i18n.js';
 import { esc, num, icon, date, segmented, drawer, closeDrawer, toast, kpi, drillAttr } from '../ui.js';
 import { obligations, bank, registers, S, orgName, log, canCloseTask } from '../store.js';
-import { AUDIT, TODAY, MONTHS, nthWorkday, byId } from '../data.js';
+import { AUDIT, TODAY, MONTHS, nthWorkday, byId, YEAR } from '../data.js';
 import { F, wire } from './_common.js';
 
 const closed = new Map(AUDIT.filter(e => e.kind === "task" && e.text === "Topshiriq yopildi").map(e => [e.obj, {measures:e.basis, at:e.at, by:e.user}])); // task id -> { measures, at, by }
@@ -14,7 +14,7 @@ function build() {
     out.push({ id: o.id, tone, ic: 'clock', title: `${t('a_overdue')}: ${orgName(o.from)} → ${orgName(o.to)}`, text: `${mon(o.month)} · ${o.pct}% · ${t('left')} ${num(o.amount - o.paid)} ${t('sum')} · ${o.overdueDays} ${t('days')}`, who: t(e), due: o.dueDate, go: `transfers?st=all&q=${o.id}` });
   });
   bank().filter((b) => b.status === 'unclear').forEach((b) => out.push({ id: b.id, tone: 'warn', ic: 'bank', title: `${t('a_unclear')}: ${b.id}`, text: `${b.payer} · ${num(b.amount)} ${t('sum')} · ${byId[b.society]?.name || t('unclear')}`, who: t('r_acc'), due: b.date, go: `bank?q=${b.id}` }));
-  registers().filter((r) => !r.submitted && r.due < TODAY).forEach((r) => out.push({ id: `REG-${r.org}-${r.month}`, tone: 'bad', ic: 'reports', title: `${t('a_register')}: ${orgName(r.org)}`, text: `${mon(r.month)} 2026 · ${t('due')} ${date(r.due)}`, who: t('r_chair'), due: r.due, go: `reports?m=${r.month}` }));
+  registers().filter((r) => !r.submitted && r.due < TODAY).forEach((r) => out.push({ id: `REG-${r.org}-${r.month}`, tone: 'bad', ic: 'reports', title: `${t('a_register')}: ${orgName(r.org)}`, text: `${mon(r.month)} ${YEAR} · ${t('due')} ${date(r.due)}`, who: t('r_chair'), due: r.due, go: `reports?m=${r.month}` }));
   const soon = nthWorkday(MONTHS - 1, 5);
   out.push({ id: 'SOON-1', tone: 'info', ic: 'calendar', title: `${t('a_soon')}: 20/10 · ${mon(MONTHS - 1)}`, text: `${t('due')} ${date(soon)} · ${t('e1')}`, who: t('r_acc'), due: soon, go: 'transfers?st=open' });
   return out.sort((a, b) => ({ bad: 0, warn: 1, info: 2 }[a.tone] - { bad: 0, warn: 1, info: 2 }[b.tone]));

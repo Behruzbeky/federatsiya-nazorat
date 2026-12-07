@@ -44,7 +44,7 @@ export function render() {
 
   const examples = card('Ustav · Tartib', `<div class="tbl-wrap"><table class="tbl"><thead><tr><th>${t('source')}</th><th>${t('ruleVer')}</th><th>${t('basis')}</th><th>%</th></tr></thead><tbody>
     ${RULES.map((r) => `<tr><td class="wrap">${esc(t(SRC.find((s) => s[0] === r.id)[1]))}</td><td class="mono">${r.ver}</td><td>${esc(r.basis)}</td><td>${r.parts ? r.parts.map(([key,pct]) => key === 'groups' ? '≥10' : key === (r.id === 'R-5.9' ? 'society' : 'region') ? '≤'+pct : pct).join('/') : '—'}</td></tr>`).join('')}</tbody></table></div>
-    <div class="note">${icon('clock', 16)}<span>Soliqqa tortiladigan faoliyat daromadlari taqsimlashdan oldin soliqlar toʻlangan boʻlishi shart. Qoidalar oʻzgarsa, yangi versiya faqat kuchga kirgan sanadan qoʻllaniladi.</span></div>`);
+    <div class="note">${icon('clock', 16)}<span>${esc(t('taxNote'))}</span></div>`);
 
   const last = MONTHS - 1;
   const rows = societies().map((s) => ({ s, base: Math.round(AGG[s.id].received[last]) })).map((r) => ({ ...r, d: districtSplit(r.base,[r.s.id],last) }));

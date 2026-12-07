@@ -1,8 +1,9 @@
 import { t, mon } from '../i18n.js';
-import { table, esc, num, short, pct, bar, card, kpi, downloadCSV, icon, segmented, delta } from '../ui.js';
+import { table, esc, num, short, pct, bar, card, kpi, icon, segmented, delta } from '../ui.js';
 import { societies, members, S, regionName, metrics, scopeType, societyDebt } from '../store.js';
 import { AGG, TARIFFS, MONTHS, BENEFITS, REGIONS } from '../data.js';
 import { F, wire, opt, drillBar } from './_common.js';
+import { downloadXLSX, printReport } from '../export.js';
 
 let rows = [];
 export function render() {
@@ -37,9 +38,9 @@ export function render() {
   const tariffs = card(t('tariffsTitle'), `<div class="tbl-wrap"><table class="tbl"><thead><tr><th>${t('version')}</th><th>${t('period')}</th><th class="r">${t('monthlyFee')}</th><th class="r">${t('entryFee')}</th><th>${t('decision')}</th></tr></thead>
     <tbody>${T.map((x) => `<tr><td class="mono">${esc(x.id)}</td><td>${esc(x.from)} → ${esc(x.to || '…')}</td><td class="r">${num(x.monthly)}</td><td class="r">${num(x.entry)}</td><td>${esc(x.decision)}</td></tr>`).join('')}</tbody></table></div>
     <div class="chips" style="margin-top:12px">${Object.entries(BENEFITS).map(([k]) => `<span class="pill info">${esc(t(k))}</span>`).join('')}</div>
-    <div class="note">${icon('clock', 16)}<span>Avtomatik hisoblashda tarifning kuchga kirgan sanasi hisobga olinadi; oʻtgan davrlar qayta hisoblanmaydi.</span></div>`);
+    <div class="note">${icon('clock', 16)}<span>${esc(t('tariffNote'))}</span></div>`);
   const months = [['ytd', t('ytd')], ...Array.from({ length: MONTHS }, (_, i) => [String(i), mon(i)])];
-  return `<div class="page-h"><div><h1>${t('fees')}</h1></div><div class="card-a"><button class="btn" id="fExport">${icon('download', 15)} CSV</button></div></div>
+  return `<div class="page-h"><div><h1>${t('fees')}</h1></div><div class="card-a"><button class="btn" id="fExport">${icon('download', 15)} Excel</button></div></div>
     ${drillBar('fees')}<div class="grid g4" style="margin-bottom:14px">
       ${kpi({ label: t('charged'), value: `${short(tot.ch)} <small>${t('sum')}</small>`, sub: f.m === 'ytd' ? t('ytd') : mon(+f.m), ic: 'fees', d: monthMode && hasPrev ? { now: tot.ch, prev: tot.pch } : null })}
       ${kpi({ label: t('received'), value: `${short(tot.rc)} <small>${t('sum')}</small>`, sub: t('bankOnly'), ic: 'bank', tone: 'ok', d: monthMode && hasPrev ? { now: tot.rc, prev: tot.prc } : null, drill: `bank?st=matched&m=${f.m === 'ytd' ? '' : f.m}&region=${f.region}&soc=${f.soc}` })}
@@ -54,6 +55,6 @@ export function render() {
 export function mount(el, rerender) {
   el.querySelectorAll('[data-org-link]').forEach(link=>link.onclick=e=>e.stopPropagation());
   wire(el, 'fees', rerender, ({ name, value }) => { if (name === 'feesM') { F('fees').m = value; S.pages.fees = 0; rerender(); } });
-  el.querySelector('#fExport').addEventListener('click', () => downloadCSV('azolik-badallari.csv', ['Jamiyat', 'Hudud', 'Aʼzolar', 'Hisoblangan', 'Tushum', 'Qarz', 'Yigʻiluvchanlik %'],
-    rows.map((r) => [r.s.name, regionName(r.s.region), r.n, Math.round(r.ch), Math.round(r.rc), Math.round(r.debt), (r.rate * 100).toFixed(1)])));
+  el.querySelector('#fExport').addEventListener('click', () => downloadXLSX('azolik-badallari', [{ name: t('fees'), header: [t('society'), t('region'), t('h_members'), t('charged'), t('received'), t('h_debt'), t('h_collect')],
+    rows: rows.map((r) => [r.s.name, regionName(r.s.region), r.n, Math.round(r.ch), Math.round(r.rc), Math.round(r.debt), Math.round(r.rate * 1000) / 10]) }]));
 }
