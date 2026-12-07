@@ -176,8 +176,114 @@ create index if not exists alloc_txn_idx         on allocations (transaction_id)
 create index if not exists orgs_parent_idx       on organizations (parent_id);
 create index if not exists audit_at_idx          on audit_log (at);
 
+-- ---------- 7. Second pass (Supabase security checklist + Postgres best practices) ----------
+-- 7a. Offboarding. A profile cannot be deleted once it signed orders/confirmations (FKs), so it is switched off instead.
+--     Every policy reads the profile, so access stops at once, even while the person's JWT is still valid.
+alter table profiles add column if not exists active boolean not null default true;
+create or replace function my_role() returns app_role language sql stable security definer set search_path = '' as $$
+  select p.role from public.profiles p where p.user_id = (select auth.uid()) and p.active $$;
+create or replace function my_group() returns text language sql stable security definer set search_path = '' as $$
+  select p.scope_group from public.profiles p where p.user_id = (select auth.uid()) and p.active $$;
+create or replace function is_republic() returns boolean language sql stable security definer set search_path = '' as $$
+  select exists (select 1 from public.profiles p where p.user_id = (select auth.uid()) and p.active
+                 and p.scope_org is null and p.role in ('head', 'fin', 'auditor', 'admin')) $$;
+
+-- 7b. RLS speed. in_scope(org) looked up the profile and the org tree for EVERY row. my_orgs() returns the caller's
+--     organisations once; policies wrap it in (select ...) so Postgres runs it once per query (InitPlan), not per row.
+create or replace function my_orgs() returns text[] language sql stable security definer set search_path = '' as $$
+  select array_agg(o.id) from public.profiles p join public.organizations o on o.id = p.scope_org or o.parent_id = p.scope_org
+  where p.user_id = (select auth.uid()) and p.active and p.scope_org is not null $$;
+create or replace function in_scope(org text) returns boolean language sql stable security definer set search_path = '' as $$
+  select public.mfa_ok() and (public.is_republic() or org = any (public.my_orgs())) $$;
+
+drop policy if exists profiles_self on profiles;
+create policy profiles_self on profiles for select to authenticated using (user_id = (select auth.uid()));
+drop policy if exists org_read on organizations;
+create policy org_read on organizations for select to authenticated using ((select mfa_ok()) and (select my_role()) is not null);
+drop policy if exists rules_read on allocation_rules;
+create policy rules_read on allocation_rules for select to authenticated using ((select mfa_ok()) and (select my_role()) is not null);
+drop policy if exists tariffs_read on tariffs;
+create policy tariffs_read on tariffs for select to authenticated using ((select mfa_ok()) and (select my_role()) is not null);
+drop policy if exists holidays_read on holidays;
+create policy holidays_read on holidays for select to authenticated using ((select mfa_ok()) and (select my_role()) is not null);
+drop policy if exists groups_read on support_groups;
+create policy groups_read on support_groups for select to authenticated using (
+  (select mfa_ok()) and ((select is_republic()) or society_id = any ((select my_orgs())::text[])));
+drop policy if exists members_read on members;
+create policy members_read on members for select to authenticated using (
+  (select mfa_ok()) and ((select is_republic()) or society_id = any ((select my_orgs())::text[]))
+  and ((select my_role()) <> 'group' or group_id = (select my_group())));
+drop policy if exists bank_read on bank_transactions;
+create policy bank_read on bank_transactions for select to authenticated using (
+  (select mfa_ok()) and (select my_role()) <> 'group' and ((select is_republic()) or society_id = any ((select my_orgs())::text[])));
+drop policy if exists obligations_read on obligations;
+create policy obligations_read on obligations for select to authenticated using (
+  (select mfa_ok()) and ((select is_republic()) or from_org = any ((select my_orgs())::text[]) or to_org = any ((select my_orgs())::text[])));
+drop policy if exists registers_read on register_submissions;
+create policy registers_read on register_submissions for select to authenticated using (
+  (select mfa_ok()) and ((select is_republic()) or org_id = any ((select my_orgs())::text[])));
+drop policy if exists tasks_read on tasks;
+create policy tasks_read on tasks for select to authenticated using (
+  (select mfa_ok()) and ((select my_role()) = assignee_role or (select is_republic())));
+drop policy if exists audit_read on audit_log;
+create policy audit_read on audit_log for select to authenticated using ((select mfa_ok()) and (select my_role()) in ('auditor', 'admin', 'fin'));
+drop policy if exists bank_insert on bank_transactions;
+create policy bank_insert on bank_transactions for insert to authenticated with check (
+  (select mfa_ok()) and (select my_role()) in ('acc', 'fin') and ((select is_republic()) or society_id = any ((select my_orgs())::text[])));
+
+-- 7c. Functions. Postgres lets PUBLIC (so also anon) execute every new function, and Supabase exposes them as RPC.
+--     Take that away from all of them; give authenticated only what policies and the app actually call.
+do $$ declare f regprocedure; begin
+  for f in select p.oid::regprocedure from pg_proc p where p.pronamespace = 'public'::regnamespace loop
+    execute format('revoke all on function %s from public, anon', f);
+  end loop;
+end $$;
+alter default privileges in schema public revoke execute on functions from public;
+grant execute on function my_role(), my_group(), mfa_ok(), is_republic(), my_orgs(), in_scope(text),
+                          verify_audit_chain(), member_contact(text) to authenticated;
+
+-- 7d. Obligation life cycle in the database, not in the browser.
+create or replace function on_order() returns trigger language plpgsql security definer set search_path = '' as $$
+declare o public.obligations;
+begin
+  select * into o from public.obligations where id = new.obligation_id for update;
+  if new.amount > o.amount - o.paid then raise exception 'Order exceeds the unpaid amount (%)', o.amount - o.paid; end if;
+  update public.obligations set status = 'ordered' where id = o.id and status in ('pending', 'overdue');
+  return new;
+end $$;
+create trigger trg_on_order after insert on payment_orders for each row execute function on_order();
+
+create or replace function mark_overdue() returns int language sql security definer set search_path = '' as $$
+  with u as (update public.obligations set status = 'overdue'
+             where status in ('pending', 'ordered', 'unconfirmed') and due_on < current_date and paid < amount returning 1)
+  select count(*)::int from u $$;
+revoke all on function mark_overdue() from public, anon, authenticated;
+-- pg_cron (enable the extension in the dashboard), every night:
+--   select cron.schedule('mark-overdue', '5 0 * * *', 'select public.mark_overdue()');
+--   select cron.schedule('rate-limit-gc', '15 * * * *', $$delete from public.rate_limits where window_start < now() - interval '1 hour'$$);
+
+-- 7e. Every foreign key used in joins and policies gets an index (Postgres does not create them itself).
+create index if not exists events_member_idx    on member_events (member_id);
+create index if not exists benefits_member_idx  on benefits (member_id);
+create index if not exists payments_txn_idx     on payments (transaction_id);
+create index if not exists payments_member_idx  on payments (member_id);
+create index if not exists payments_charge_idx  on payments (charge_id);
+create index if not exists expenses_group_idx   on group_expenses (group_id);
+create index if not exists registers_org_idx    on register_submissions (org_id, period);
+create index if not exists groups_society_idx   on support_groups (society_id);
+create index if not exists members_group_idx    on members (group_id);
+create index if not exists profiles_scope_idx   on profiles (scope_org);
+create index if not exists profiles_group_idx   on profiles (scope_group);
+create index if not exists alloc_rule_idx       on allocations (rule_id, rule_version);
+create index if not exists charges_tariff_idx   on charges (tariff_id);
+create index if not exists bank_import_idx      on bank_transactions (imported_by);
+create index if not exists orders_author_idx    on payment_orders (created_by);
+create index if not exists conf_author_idx      on bank_confirmations (confirmed_by);
+create index if not exists events_author_idx    on member_events (created_by);
+create index if not exists audit_user_idx       on audit_log (user_id);
+
 -- ---------- Dashboard settings (cannot be done in SQL) ----------
--- Auth: sign-ups OFF; MFA (TOTP) required; Attack Protection -> CAPTCHA on sign-in; password min length 12 + leaked-password check;
+-- Auth: sign-ups OFF; JWT expiry 15 min (offboarding also sets profiles.active = false); MFA (TOTP) required; Attack Protection -> CAPTCHA on sign-in; password min length 12 + leaked-password check;
 --       rate limits: sign-in 10/5 min per IP, token refresh default, OTP 5/h.
 -- API:  Max rows = 1000 (no unbounded selects); expose only the 'public' schema; never ship the service_role key to the browser.
 -- Network: restrict direct DB connections to the server IPs (Network Restrictions); SSL enforcement ON.
