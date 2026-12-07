@@ -3,7 +3,7 @@ import {isClosed, autoAllocate, DUES_RE, bulk, addFront} from '../local-records.
 import { t, mon } from '../i18n.js';
 import { table, pill, esc, num, short, kpi, date, icon, drawer, closeDrawer, toast, segmented, downloadCSV } from '../ui.js';
 import { bank, S, can, log, resetCache, regionName, societies, scopeType, scopeId } from '../store.js';
-import { BANK, SOCIETIES, REGIONS, AGG, MONTHS, byId, YEAR } from '../data.js';
+import { BANK, SOCIETIES, REGIONS, AGG, MONTHS, byId, YEAR, TODAY } from '../data.js';
 import { F, wire, opt, drillBar } from './_common.js';
 
 let rows = [];
@@ -142,9 +142,11 @@ export function mount(el, rerender) {
     drop.addEventListener('drop', (e) => { e.preventDefault(); const f = e.dataTransfer.files[0]; if (f) f.text().then((x) => { importCSV(x); rerender(); }); });
     el.querySelector('#sample').onclick = () => {
       const society = societies()[0];
+      const p2 = (n) => String(n).padStart(2, '0'), tag = p2(TODAY.getMonth() + 1) + p2(TODAY.getDate());
+      const dmy = `${p2(TODAY.getDate())}.${p2(TODAY.getMonth() + 1)}.${TODAY.getFullYear()}`;
       downloadCSV('bank-example.csv', ['id','sana','summa','payer','account','purpose'], [
-        ['SHOW-1124-01','24.11.2026','108800','Korxona',society.account,'Aʼzolik badali'],
-        ['SHOW-1124-02','24.11.2026','500000','Homiy',society.account,'Homiylik']
+        [`SHOW-${tag}-01`,dmy,'108800','Korxona',society.account,'Aʼzolik badali'],
+        [`SHOW-${tag}-02`,dmy,'500000','Homiy',society.account,'Homiylik']
       ]);
     };
   }

@@ -1,7 +1,7 @@
 import { t } from '../i18n.js';
-import { table, esc, dtime, icon, downloadCSV, kpi, num } from '../ui.js';
+import { table, esc, dtime, icon, downloadCSV, kpi, num, date } from '../ui.js';
 import { S, can } from '../store.js';
-import { AUDIT } from '../data.js';
+import { AUDIT, TODAY } from '../data.js';
 import { F, wire, opt } from './_common.js';
 
 const KINDS = ['login', 'import', 'confirm', 'order', 'member', 'rule', 'register', 'task'];
@@ -19,12 +19,12 @@ export function render() {
     { label: t('basis'), render: (a) => `<span class="mono">${esc(a.basis)}</span>` },
     { label: 'IP', render: (a) => `<span class="mono">${esc(a.ip)}</span>` },
   ];
-  const today = AUDIT.filter((a) => a.at.toDateString() === new Date().toDateString() || a.at.getDate() === 31).length;
+  const today = AUDIT.filter((a) => a.at.getFullYear() === TODAY.getFullYear() && a.at.getMonth() === TODAY.getMonth()).length;
   return `<div class="page-h"><div><h1>${t('audit')}</h1><p>Kim, qachon va qanday asosda oʻzgartirdi yoki tasdiqladi — yozuvlar oʻchirilmaydi.</p></div>
     <div class="card-a"><button class="btn" id="aExport">${icon('download', 15)} CSV</button></div></div>
     <div class="grid g4" style="margin-bottom:14px">
       ${kpi({ label: t('total'), value: num(AUDIT.length), sub: t('audit'), ic: 'audit', drill: 'audit' })}
-      ${kpi({ label: t('thisMonth'), value: num(today), sub: '31.10.2026', ic: 'clock' })}
+      ${kpi({ label: t('thisMonth'), value: num(today), sub: date(TODAY), ic: 'clock' })}
       ${kpi({ label: t('bankConf'), value: num(AUDIT.filter((a) => a.kind === 'confirm').length), sub: 'TXN', ic: 'bank', tone: 'ok', drill: 'audit?kind=confirm' })}
       ${kpi({ label: t('login'), value: num(AUDIT.filter((a) => a.kind === 'login').length), sub: t('login'), ic: 'lock', drill: 'audit?kind=login' })}
     </div>

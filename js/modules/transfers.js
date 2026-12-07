@@ -94,7 +94,7 @@ export function mount(el, rerender) {
         const amount = form.elements.amount.valueAsNumber;
         if (!canConfirm(o) || !(amount > 0) || amount > o.amount - o.paid + 0.005) { toast(t('badConfirm'), 'bad'); return; }
         const day = new Date(form.elements.day.value + 'T00:00:00');
-        if (Number.isNaN(+day) || day > new Date()) { toast(t('badConfirm'), 'bad'); return; }
+        if (Number.isNaN(+day) || day > TODAY) { toast(t('badConfirm'), 'bad'); return; }
         o.bankDate = day;
         (o.receipts ||= []).push({reference, amount, date: o.bankDate});
         o.bankRef = reference;

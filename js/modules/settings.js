@@ -1,7 +1,7 @@
 import { t, mon } from '../i18n.js';
 import { esc, num, icon, card } from '../ui.js';
 import { ROLES } from '../store.js';
-import { RULES, TARIFFS, YEAR, isWorkday, nthWorkday } from '../data.js';
+import { RULES, TARIFFS, YEAR, MONTHS, isWorkday, nthWorkday } from '../data.js';
 
 const PERMS = ['view', 'edit', 'approve', 'audit', 'admin'];
 const PL = { view: 'perm_view', edit: 'perm_edit', approve: 'perm_approve', audit: 'audit', admin: 'perm_admin' };
@@ -28,7 +28,7 @@ export function render() {
   const roles = card(t('rolesTitle'), `<div class="tbl-wrap"><table class="tbl"><thead><tr><th>${t('role')}</th>${PERMS.map((p) => `<th class="perm">${esc(t(PL[p]))}</th>`).join('')}</tr></thead><tbody>
     ${ROLES.map((r) => `<tr><td>${esc(t(r.key))}</td>${PERMS.map((p) => `<td class="perm">${r.perms.includes(p) ? '<span class="y">●</span>' : '<span class="n">○</span>'}</td>`).join('')}</tr>`).join('')}</tbody></table></div>
     <div class="note">${icon('audit', 16)}<span>Minimal zarur kirish tamoyili. Administrator moliyaviy tasdiqlash huquqiga ega emas. ${t('sod')}.</span></div>`);
-  const cal = card(`${t('calendar')} · ${mon(10)} ${YEAR}`, calendar(10));
+  const cal = card(`${t('calendar')} · ${mon(MONTHS - 1)} ${YEAR}`, calendar(MONTHS - 1));
   return `<div class="page-h"><div><h1>${t('settings')}</h1></div></div>
     <div class="grid g2" style="margin-bottom:14px">${rules}${roles}</div><div class="grid g2">${tariffs}${cal}</div>`;
 }

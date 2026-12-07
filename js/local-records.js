@@ -58,10 +58,12 @@ if (state) {
         if (existing.has(rowKey(name,row))) Object.assign(existing.get(rowKey(name,row)), row);
         else added.push(row);
       }
-      rows.unshift(...added);
+      const all = added.concat(rows); rows.length = 0; for (const row of all) rows.push(row); // no spread: thousands of rows
     }
     for (const m of MEMBERS) if (!m.cardNo) m.cardNo = nextCardNumber(m.region);
-    for (const [id, a] of Object.entries(state.agg || {})) AGG[id] = a;
+    // saved totals cover the months open when they were saved; months opened since keep the fresh values
+    const fit = (saved, fresh) => fresh.map((v, i) => i < saved.length ? saved[i] : v);
+    for (const [id, a] of Object.entries(state.agg || {})) AGG[id] = { charged: fit(a.charged, AGG[id].charged), received: fit(a.received, AGG[id].received) };
     events.push(...(state.events || []));
     AUDIT.unshift(...events);
   } catch (e) {

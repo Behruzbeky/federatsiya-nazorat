@@ -1,7 +1,7 @@
 import { t, mon } from '../i18n.js';
 import { table, pill, esc, icon, date, downloadCSV, pct, toast } from '../ui.js';
 import { registers, members, metrics, reconciliationRows, obligations, societies, groups, S, orgName, regionName } from '../store.js';
-import { AGG, MONTHS, memberDebt, byId } from '../data.js';
+import { AGG, MONTHS, memberDebt, byId, TODAY } from '../data.js';
 import { F, wire, opt } from './_common.js';
 
 const REPORTS = [
@@ -31,7 +31,7 @@ export function render() {
     { label: t('due'), render: (r) => date(r.due) },
     { label: t('submitted'), render: (r) => date(r.submitted) },
     { label: t('version'), cls: 'r', render: (r) => (r.ver ? `v${r.ver}` : '—') },
-    { label: t('status'), render: (r) => (!r.submitted ? pill(r.due < new Date(2026, 9, 31) ? 'notSubmitted' : 'pending') : r.submitted <= r.due ? pill('onTime') : pill('late')) },
+    { label: t('status'), render: (r) => (!r.submitted ? pill(r.due < TODAY ? 'notSubmitted' : 'pending') : r.submitted <= r.due ? pill('onTime') : pill('late')) },
   ];
   return `<div class="page-h"><div><h1>${t('reports')}</h1><p>CSV · XLSX · PDF — ${t('version').toLowerCase()} ${t('history').toLowerCase()}</p></div></div>
     ${cards}

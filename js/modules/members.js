@@ -2,7 +2,7 @@ import {actions,wireCard} from '../contact-card.js';
 import { t, mon } from '../i18n.js';
 import { table, pill, esc, money, date, num, short, icon, drawer, closeDrawer, toast, downloadCSV, kpi, pct } from '../ui.js';
 import { members, S, orgName, regionName, scopeType, groups, log, resetCache, can } from '../store.js';
-import { nextCardNumber, AGG, MEMBERS, TODAY, REGIONS, memberDebt, memberRate, TARIFFS, byId, MONTHS } from '../data.js';
+import { nextCardNumber, AGG, MEMBERS, TODAY, REGIONS, memberDebt, memberRate, TARIFFS, byId, MONTHS, YEAR } from '../data.js';
 import { F, wire, opt, drillBar } from './_common.js';
 
 const ST = { active: 'active', suspended: 'suspended', transferred: 'transferred', left: 'leftM' };
@@ -22,9 +22,9 @@ export function render() {
   const f = apply();
   const all = members();
   const debtors = all.filter((m) => memberDebt(m) > 0).length;
-  const fresh = all.filter((m) => m.joined.getFullYear() === 2026).length;
-  const cut = new Date(2026, MONTHS - 1, 1); // end of the previous month
-  const prevAll = all.filter((m) => m.joined < cut).length, prevFresh = all.filter((m) => m.joined.getFullYear() === 2026 && m.joined < cut).length;
+  const fresh = all.filter((m) => m.joined.getFullYear() === YEAR).length;
+  const cut = new Date(YEAR, MONTHS - 1, 1); // end of the previous month
+  const prevAll = all.filter((m) => m.joined < cut).length, prevFresh = all.filter((m) => m.joined.getFullYear() === YEAR && m.joined < cut).length;
   const cols = [
     { label: t('cardNo'), render: (m) => `<span class="mono">${esc(m.cardNo)}</span>` },
     { label: t('name'), render: (m) => `<b>${esc(m.name)}</b><br><small>${esc(m.doc)} · ${esc(m.phone)}</small>` },
@@ -39,7 +39,7 @@ export function render() {
     <div class="card-a"><button class="btn" id="mExport">${icon('download', 15)} CSV</button>${can('edit') || can('approve') ? `<button class="btn primary" id="mAdd">${icon('plus', 15)} ${t('add')}</button>` : ''}</div></div>
     <div class="grid g4" style="margin-bottom:14px">
       ${kpi({ label: t('k_members'), value: num(all.length), sub: `${t('active')}: ${num(all.filter((m) => m.status === 'active').length)}`, ic: 'members', drill: 'members', d: { now: all.length, prev: prevAll } })}
-      ${kpi({ label: '2026', value: `+${num(fresh)}`, sub: t('joined'), ic: 'up', tone: 'ok', drill: 'members?joined=2026', d: { now: fresh, prev: prevFresh } })}
+      ${kpi({ label: String(YEAR), value: `+${num(fresh)}`, sub: t('joined'), ic: 'up', tone: 'ok', drill: `members?joined=${YEAR}`, d: { now: fresh, prev: prevFresh } })}
       ${kpi({ label: t('debtM'), value: num(debtors), sub: pct(debtors / (all.length || 1)), ic: 'alert', tone: 'bad', drill: 'members?debt=1' })}
       ${kpi({ label: t('benefit'), value: num(all.filter((m) => m.benefit).length), sub: `${t('pensioner').split(' ')[0]}, ${t('student').split(' ')[0]}…`, ic: 'scale', drill: 'members?benefit=any' })}
     </div>
@@ -65,9 +65,9 @@ function open(m, rerender) {
     <div style="display:grid;grid-template-columns:repeat(5,1fr);gap:6px;margin-bottom:18px">${months.map((mm) => `<div style="padding:8px 4px;text-align:center;border-radius:10px;font-size:11.5px;font-weight:600;border:1px solid ${paidSet.has(mm) ? 'rgba(52,211,153,.3)' : 'rgba(239,59,69,.35)'};background:${paidSet.has(mm) ? 'rgba(52,211,153,.08)' : 'rgba(239,59,69,.08)'}">${mon(mm)}<br><small>${paidSet.has(mm) ? '✓' : short(memberRate(m))}</small></div>`).join('')}</div>
     <h4 style="margin:6px 0 10px">${t('history')}</h4>
     <ul class="timeline"><li>${t('joined')} — ${esc(byId[m.society].name)}<span>${date(m.joined)} · ${t('order')} ${esc(m.order)}</span></li>
-      ${m.benefit ? `<li>${t('benefit')}: ${esc(t(m.benefit))}<span>${date(new Date(2026, 0, 10))} · Ariza №${m.id.slice(-2)}</span></li>` : ''}
+      ${m.benefit ? `<li>${t('benefit')}: ${esc(t(m.benefit))}<span>${date(new Date(YEAR, 0, 10))} · Ariza №${m.id.slice(-2)}</span></li>` : ''}
       ${m.status !== 'active' ? `<li>${t('status')}: ${esc(t({ suspended: 'suspended', transferred: 'transferred', left: 'leftM' }[m.status]))}<span>${date(new Date(2026, 6, 3))}</span></li>` : ''}
-      <li>${t('tariff')}: ${esc(T.decision)}<span>${date(new Date(2026, 0, 1))}</span></li></ul>${actions(m)}<a class="btn" href="#/contacts?soc=${encodeURIComponent(m.society)}" data-action="closeDrawer">${t('contacts')} · ${esc(byId[m.society].name)}</a>${can('edit') ? `<button class="btn" id="memberContacts">${t('contactInfo')}</button>` : ''}`);
+      <li>${t('tariff')}: ${esc(T.decision)}<span>${date(new Date(YEAR, 0, 1))}</span></li></ul>${actions(m)}<a class="btn" href="#/contacts?soc=${encodeURIComponent(m.society)}" data-action="closeDrawer">${t('contacts')} · ${esc(byId[m.society].name)}</a>${can('edit') ? `<button class="btn" id="memberContacts">${t('contactInfo')}</button>` : ''}`);
   wireCard(document.querySelector('.dr-body'),m,m.name,m.employer);
   const contacts = document.querySelector('#memberContacts');
   if (contacts) contacts.onclick = () => editContacts(m, rerender);

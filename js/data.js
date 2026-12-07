@@ -1,9 +1,19 @@
 // Demo dataset + business rules for Federatsiya Nazorat.
 // Everything is generated deterministically from a seed so every reload shows the same numbers.
 
-export const TODAY = new Date(2026, 10, 24);
-export const YEAR = 2026;
-export const MONTHS = 11; // Jan..Oct 2026 are open periods
+// "Today" is the real calendar date. For a rehearsal of another day open the app with ?today=2026-12-25.
+function startDate() {
+  const q = typeof location === 'undefined' ? null : new URLSearchParams(location.search).get('today');
+  const m = q && /^(\d{4})-(\d{2})-(\d{2})$/.exec(q);
+  const d = m ? new Date(+m[1], +m[2] - 1, +m[3]) : new Date();
+  return new Date(d.getFullYear(), d.getMonth(), d.getDate());
+}
+export const TODAY = startDate();
+// The demo holds one financial year. In January the work is closing December (its transfers fall due in
+// January), so January still shows the previous year in full; from February the new year starts.
+const closingPrevYear = TODAY.getMonth() === 0;
+export const YEAR = closingPrevYear ? TODAY.getFullYear() - 1 : TODAY.getFullYear();
+export const MONTHS = closingPrevYear ? 12 : TODAY.getMonth() + 1; // open periods: January .. MONTHS
 
 function rng(seed) {
   return () => {
@@ -17,9 +27,12 @@ const R = rng(20261031);
 const pick = (a) => a[Math.floor(R() * a.length)];
 const int = (a, b) => a + Math.floor(R() * (b - a + 1));
 
-/* ---------- Working-day calendar (Uzbekistan 2026, demo) ---------- */
-const HOLIDAYS = new Set(['2026-01-01', '2026-03-08', '2026-03-20', '2026-03-21', '2026-03-23',
-  '2026-05-09', '2026-05-27', '2026-05-28', '2026-09-01', '2026-10-01', '2026-12-08', '2026-12-31']);
+/* ---------- Working-day calendar (Uzbekistan) ---------- */
+// Fixed public holidays repeat every year; Ramazan and Qurbon Hayit (and transferred days off) move and are
+// set by decree each year: add them to MOVABLE when published. 2027 Hayit dates are NOT entered yet.
+const FIXED = ['01-01', '03-08', '03-21', '05-09', '09-01', '10-01', '12-08', '12-31'];
+const MOVABLE = ['2026-03-20', '2026-03-23', '2026-05-27', '2026-05-28'];
+const HOLIDAYS = new Set([...MOVABLE, ...[2025, 2026, 2027, 2028].flatMap((y) => FIXED.map((d) => `${y}-${d}`))]);
 export const iso = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 export const isWorkday = (d) => d.getDay() !== 0 && d.getDay() !== 6 && !HOLIDAYS.has(iso(d));
 /** n-th working day of the month after `m` (0-based month of YEAR) */
@@ -140,7 +153,7 @@ for (const s of SOCIETIES) {
     const b = R();
     const benefit = b < 0.08 ? 'pensioner' : b < 0.11 ? 'disabled' : b < 0.15 ? 'student' : null;
     const startM = joinedYear === YEAR ? joinedMonth : 0;
-    const due = status === 'active' ? MONTHS - startM : Math.max(0, int(2, 8) - startM);
+    const due = status === 'active' ? MONTHS - startM : Math.max(0, Math.min(MONTHS, int(2, 8)) - startM);
     const paid = benefit === 'disabled' ? due : Math.min(due, Math.round(due * (s.payRate + (R() - 0.5) * 0.5)));
     MEMBERS.push({
       cardNo: CODES[s.region] + '-' + String(regionSequences[s.region] = (regionSequences[s.region] || 0) + 1).padStart(6, '0'),
@@ -222,7 +235,7 @@ for (let m = 0; m < MONTHS; m++) {
 export const BANK = [];
 let tseq = 1;
 const MON_UZ = ['yanvar', 'fevral', 'mart', 'aprel', 'may', 'iyun', 'iyul', 'avgust', 'sentabr', 'oktyabr', 'noyabr'];
-const lastDay = (m) => (m === MONTHS - 1 ? TODAY.getDate() : new Date(YEAR, m + 1, 0).getDate());
+const lastDay = (m) => (YEAR === TODAY.getFullYear() && m === TODAY.getMonth() ? TODAY.getDate() : new Date(YEAR, m + 1, 0).getDate());
 for (let m = 0; m < MONTHS; m++) {
   for (const s of SOCIETIES) {
     let left = Math.round(AGG[s.id].received[m]);
@@ -241,7 +254,8 @@ for (let m = 0; m < MONTHS; m++) {
 const UNKNOWN = ['Jismoniy shaxs', 'XK «Baraka Savdo»', 'Naqd pul topshirish', 'P2P oʻtkazma', 'MChJ «Ishonch Servis»'];
 for (let i = 0; i < 14; i++) {
   const s = pick(SOCIETIES);
-  BANK.push({ id: `TXN${String(60000000 + tseq++)}`, date: new Date(YEAR, 9, int(1, 30)), month: 9, amount: int(1, 40) * 12000,
+  const um = Math.max(0, MONTHS - 2); // unclear receipts sit in the previous month
+  BANK.push({ id: `TXN${String(60000000 + tseq++)}`, date: new Date(YEAR, um, int(1, 28)), month: um, amount: int(1, 40) * 12000,
     payer: pick(UNKNOWN), account: s.account, society: s.id, region: s.region, purpose: pick(['badal', 'toʻlov', 'aʼzolik uchun', '—']), status: 'unclear' });
 }
 for (let i = 0; i < 4; i++) { const src = BANK[int(0, 200)]; BANK.push({ ...src, status: 'duplicate', dupOf: src.id }); }
@@ -272,7 +286,7 @@ for (const g of GROUPS) {
   const n = int(1, 4);
   for (let i = 0; i < n; i++) {
     EXPENSES.push({ id: `EX-${g.id}-${i}`, group: g.id, society: g.society, region: g.region, title: pick(EXP),
-      date: new Date(YEAR, int(0, 9), int(1, 28)), amount: int(2, 18) * 25000, doc: R() < 0.84 ? `Dalolatnoma №${int(10, 99)}` : null });
+      date: new Date(YEAR, int(0, Math.max(0, MONTHS - 2)), int(1, 28)), amount: int(2, 18) * 25000, doc: R() < 0.84 ? `Dalolatnoma №${int(10, 99)}` : null });
   }
 }
 
@@ -283,7 +297,7 @@ const ACT = [['import', 'Bank koʻchirmasi yuklandi'], ['confirm', 'Toʻlov bank
   ['order', 'Toʻlov topshiriqnomasi yaratildi'], ['rule', 'Qoida versiyasi koʻrib chiqildi'], ['login', 'Tizimga kirish'], ['register', 'Reyestr yuborildi']];
 for (let i = 0; i < 60; i++) {
   const [k, t] = pick(ACT); const s = pick(SOCIETIES);
-  AUDIT.push({ at: new Date(YEAR, 9, 31 - Math.floor(i / 3), int(8, 18), int(0, 59)), user: pick(USERS), kind: k, text: t,
+  AUDIT.push({ at: new Date(YEAR, TODAY.getMonth(), TODAY.getDate() - 1 - Math.floor(i / 3), int(8, 18), int(0, 59)), user: pick(USERS), kind: k, text: t,
     obj: k === 'member' ? pick(MEMBERS).id : k === 'confirm' || k === 'order' ? `OB-${String(int(1, 1200)).padStart(5, '0')}` : s.id,
     basis: k === 'confirm' ? `TXN${int(60000000, 60000300)}` : k === 'member' ? 'Ariza №' + int(10, 99) : '—', ip: `10.12.${int(1, 40)}.${int(2, 250)}` });
 }
