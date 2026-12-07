@@ -288,3 +288,5 @@ body.in-app .glow { opacity: calc(.14 * var(--glow-op)); }
 @media print { .bg, .rail, .top, .toolbar, .pager, .btn { display: none !important; } body { background: #fff; color: #000; } .card { border: 1px solid #ccc; box-shadow: none; background: #fff; } .tbl th { background: #eee; color: #000; } }
 .demo-tag { color: var(--warn); font-weight: 800; letter-spacing: .04em; }
 .reset-card { margin-top: 14px; }
+
+.warn-text { color: var(--warn); font-weight: 600; }

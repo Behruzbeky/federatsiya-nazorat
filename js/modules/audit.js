@@ -3,12 +3,14 @@ import { table, esc, dtime, icon, kpi, num, date } from '../ui.js';
 import { S, can } from '../store.js';
 import { AUDIT, TODAY } from '../data.js';
 // seeded journal texts are stored in Uzbek; show them in the chosen language
-const AU = { 'Bank koʻchirmasi yuklandi': 'au_import', 'Toʻlov bank tomonidan tasdiqlandi': 'au_confirm', 'Aʼzo maʼlumoti oʻzgartirildi': 'au_member',
+const AU = { 'Bank tasdigʻi bekor qilindi': 'au_reverse', 'Tushum takroriy deb belgilandi': 'au_markdup', 'Bank koʻchirmasi yuklandi': 'au_import', 'Toʻlov bank tomonidan tasdiqlandi': 'au_confirm', 'Aʼzo maʼlumoti oʻzgartirildi': 'au_member',
   'Toʻlov topshiriqnomasi yaratildi': 'au_order', 'Qoida versiyasi koʻrib chiqildi': 'au_rule', 'Tizimga kirish': 'au_login', 'Reyestr yuborildi': 'au_register',
   'Tushum aʼzo/jamiyatga biriktirildi': 'au_assign', 'Ajratma avtomatik hisoblandi': 'au_autosplit', 'Tushum manbasi tuzatildi': 'au_fix',
   'Ajratma hisoblandi': 'au_split', 'Topshiriq yopildi': 'au_task' };
 const shown = (text) => { if (/^\d+(?:\.\d+)?$/.test(text)) return `${t('amount')}: ${num(+text)}`; // bank confirmations store the amount
-   const k = Object.keys(AU).find((u) => text === u || text.startsWith(u + ':') || text.startsWith(u + ' (')); return k ? t(AU[k]) + text.slice(k.length) : text; };
+   const k = Object.keys(AU).find((u) => text === u || text.startsWith(u + ':') || text.startsWith(u + ' (')); if (!k) return text;
+   const rest = text.slice(k.length), word = rest.match(/^: (\w+)$/)?.[1]; // a stored key such as the source of income
+   return t(AU[k]) + (word && t(word) !== word ? ': ' + t(word) : rest); };
 import { F, wire, opt } from './_common.js';
 import { downloadXLSX, printReport } from '../export.js';
 

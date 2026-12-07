@@ -3,7 +3,7 @@ import {isClosed, autoAllocate, DUES_RE, bulk, addFront} from '../local-records.
 import { t, mon } from '../i18n.js';
 import { table, pill, esc, num, short, kpi, date, icon, drawer, closeDrawer, toast, segmented, downloadCSV } from '../ui.js';
 import { bank, S, can, log, resetCache, regionName, societies, scopeType, scopeId } from '../store.js';
-import { BANK, SOCIETIES, REGIONS, AGG, MONTHS, byId, YEAR, TODAY } from '../data.js';
+import { BANK, SOCIETIES, REGIONS, AGG, MONTHS, byId, YEAR, TODAY, iso } from '../data.js';
 import { F, wire, opt, drillBar } from './_common.js';
 import { downloadXLSX, printReport } from '../export.js';
 
@@ -27,7 +27,7 @@ export function render() {
     { label: t('payer'), cls: 'wrap', render: (b) => `${esc(b.payer)}<br><small>${esc(b.purpose)}${b.kind ? ' · ' + esc(t(b.kind)) : ''}</small>` },
     { label: `${t('account')} / ${t('society')}`, render: (b) => `<span class="mono">${esc(b.account.slice(0, 5))}…${esc(b.account.slice(-4))}</span><br><small>${esc(byId[b.society]?.name || (b.status === 'matched' && b.region ? t('to_region') : t('unclear')))} · ${esc(regionName(b.region))}</small>` },
     { label: t('amount'), cls: 'r', render: (b) => `<b>${num(b.amount)}</b>` },
-    { label: t('status'), render: (b) => pill(b.status) + (b.dupOf ? `<br><small>= ${esc(b.dupOf)}</small>` : '') },
+    { label: t('status'), render: (b) => pill(b.status) + (b.dupOf ? `<br><small>= ${esc(b.dupOf)}</small>` : '') + (b.suspect && b.status === 'unclear' ? `<br><small class="warn-text">${esc(t('suspect', { id: b.suspect }))}</small>` : '') },
     { label: '', cls: 'r', render: (b) => (b.status === 'unclear' && can('edit') ? `<button class="btn sm" data-assign="${esc(b.id)}">${t('assign')}</button>` : b.kind === 'memberDues' ? `<a class="btn sm" href="#/distribution?rule=${b.society ? 'R-5.9' : 'R-5.10'}&ref=${encodeURIComponent(b.id)}">${t('distribution')}</a>` : '') + receiptActions(b) },
   ];
   const keep = `m=${f.m}&region=${f.region}&soc=${f.soc}`;
@@ -68,6 +68,11 @@ function splitCSV(line, delimiter) {
 function importCSV(text) {
   if (!can('edit')) return;
   const known = new Set(BANK.map((b) => b.id));
+  // the same payment can come back in another statement under a different operation number:
+  // same day, amount, account and payer => held for a person to check, never split automatically
+  const sig = (when, amount, acc, payer) => [iso(when), amount, acc, String(payer).toLowerCase().replace(/[^\p{L}\p{N}]/gu, '')].join('|');
+  const seen = new Map(BANK.filter((b) => b.status !== 'duplicate').map((b) => [sig(b.date, b.amount, b.account, b.payer), b.id]));
+  let suspects = 0;
   const byAcc = new Map(SOCIETIES.map((s) => [s.account, s]));
   let n = 0, d = 0, bad = 0, auto = 0;
   const rejected = []; // [line number, id, reason key] so the accountant sees what to fix
@@ -102,6 +107,9 @@ function importCSV(text) {
       society: soc?.id || '', region: soc?.region || '', importedBy: S.role.id, purpose, status: 'unclear' };
     n++;
     known.add(id); addFront(BANK, row);
+    const twin = seen.get(sig(when, amount, acc, payer));
+    if (twin) { row.suspect = twin; suspects++; return; }
+    seen.set(sig(when, amount, acc, payer), id);
     // a known society account + "badal" in the purpose = membership dues: confirm and split at once
     if (soc && DUES_RE.test(purpose)) {
       row.status = 'matched'; row.kind = 'memberDues'; row.autoMatched = true;
@@ -109,8 +117,8 @@ function importCSV(text) {
       if (autoAllocate(row, S.role.user)) auto++;
     }
   }));
-  log('import', `Bank koʻchirmasi yuklandi: ${n} ta, takroriy ${d}, rad etilgan ${bad}, avtomatik taqsimlangan ${auto}`, 'CSV');
-  resetCache(); toast(t('importedN', { n, d }) + (auto ? ' · ' + t('autoSplitN', { n: auto }) : '') + (bad ? ' · ' + t('rejectedN', { n: bad }) : ''), bad ? 'warn' : 'ok');
+  log('import', `Bank koʻchirmasi yuklandi: ${n} ta, takroriy ${d}, rad etilgan ${bad}, avtomatik taqsimlangan ${auto}${suspects ? `, ehtimoliy takror ${suspects}` : ''}`, 'CSV');
+  resetCache(); toast(t('importedN', { n, d }) + (auto ? ' · ' + t('autoSplitN', { n: auto }) : '') + (suspects ? ' · ' + t('suspectN', { n: suspects }) : '') + (bad ? ' · ' + t('rejectedN', { n: bad }) : ''), bad || suspects ? 'warn' : 'ok');
   if (rejected.length) setTimeout(() => showRejected(rejected), 0);
 }
 
@@ -134,9 +142,17 @@ export function mount(el, rerender) {
     const a = e.target.closest('[data-assign]'); if (!a || !can('edit')) return;
     const b = bank().find((x) => x.id === a.dataset.assign && x.status === 'unclear');
     drawer(`${t('assign')} · ${b.id}`, `<dl class="kv"><dt>${t('payer')}</dt><dd>${esc(b.payer)}</dd><dt>${t('amount')}</dt><dd>${num(b.amount)} ${t('sum')}</dd><dt>${t('purpose')}</dt><dd>${esc(b.purpose)}</dd></dl>
+      ${b.suspect ? `<div class="note">${icon('alert', 16)}<span>${esc(t('suspect', { id: b.suspect }))}</span></div><button class="btn block" id="asDup">${t('markDup')}</button>` : ''}
       <label class="field"><span>${t('society')}</span><select id="asSoc">${societies().map((s) => opt(s.id, `${s.name} — ${regionName(s.region)}`, b.society)).join('')}${directRegions().map((r) => opt(r.id, `${t('to_region')} — ${regionName(r.id)} (36%)`, '')).join('')}</select></label>
       <label class="field"><span>${t("kind")}</span><select id="receiptKind" required><option value="">—</option>${["memberDues","sponsor","grant","aid","loanAid","otherReceipt"].map(k => opt(k,t(k),"")).join("")}</select></label><label class="field"><span>${t('basis')}</span><input id="asBasis" placeholder="Toʻlovchi bilan aniqlashtirildi, xat №…"></label>
       <button class="btn primary block" id="asOk">${icon('check', 16)} ${t('save')}</button>`);
+    const dup = document.getElementById('asDup');
+    if (dup) dup.onclick = () => {
+      if (!can('edit')) return;
+      b.status = 'duplicate'; b.dupOf = b.suspect;
+      log('confirm', `Tushum takroriy deb belgilandi: ${b.suspect}`, b.id, '—');
+      resetCache(); closeDrawer(); toast(t('actionLogged')); rerender();
+    };
     document.getElementById('asOk').onclick = () => {
       if (!can('edit')) return;
       const field = document.getElementById('receiptKind');
@@ -148,7 +164,7 @@ export function mount(el, rerender) {
       else { b.society = org.id; b.region = org.region; }
       if (b.kind === 'memberDues' && b.society) AGG[b.society].received[b.month ?? MONTHS - 1] += b.amount;
       const split = autoAllocate(b, S.role.user);
-      log('confirm', 'Tushum aʼzo/jamiyatga biriktirildi', b.id, document.getElementById('asBasis').value || '—');
+      log('confirm', `Tushum aʼzo/jamiyatga biriktirildi: ${b.kind}`, b.id, document.getElementById('asBasis').value || '—');
       if (split) log('rule', `Ajratma avtomatik hisoblandi (${split.rule})`, b.id, split.basis);
       resetCache(); closeDrawer(); toast(t('actionLogged')); rerender();
     };

@@ -72,8 +72,8 @@ export function delta({ now, prev, good = 'up', pp = false, id = '' }) {
 }
 export function setDelta(root, id, d) { const el = root.querySelector(`[data-dk="${id}"]`); if (el) el.outerHTML = delta({ ...d, id }); }
 
-export function kpi({ label, value, sub, trend, tone = '', ic = 'up', spark, drill, d }) {
-  return `<div class="card kpi ${tone} ${drill ? 'drill' : ''}"${drillAttr(drill, label)}>${drill ? `<span class="drill-go">${icon('chevron', 14)}</span>` : ''}
+export function kpi({ label, value, sub, trend, tone = '', ic = 'up', spark, drill, d, hint }) {
+  return `<div class="card kpi ${tone} ${drill ? 'drill' : ''}"${drillAttr(drill, label)}${hint ? ` title="${esc(hint)}"` : ''}>${drill ? `<span class="drill-go">${icon('chevron', 14)}</span>` : ''}
     <div class="kpi-top"><span class="kpi-ic">${icon(ic, 16)}</span><span class="kpi-label">${esc(label)}</span></div>
     <div class="kpi-value">${value}${d ? delta(d) : ''}</div>
     <div class="kpi-sub">${trend ? `<b class="${trend.startsWith('-') || trend.startsWith('−') ? 'neg' : 'pos'}">${esc(trend)}</b>` : ''}<span>${esc(sub || '')}</span></div>
