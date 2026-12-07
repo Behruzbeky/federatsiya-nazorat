@@ -26,7 +26,7 @@ export function render() {
   const top = `<div class="grid g4">
     ${kpi({ label: t('k_members'), value: `<span data-k="active">${num(m.active)}</span>`, sub: `${t('total')}: ${num(m.total)}`, ic: 'members', tone: 'hl', spark: [3, 4, 4, 5, 5, 6, 6, 7, 7, 8], drill: 'members?status=active', d: { now: m.active, prev: m.prev.active } })}
     ${kpi({ label: t('k_collect'), value: `<span data-k="collect" data-v="${m.collect}">${pct(m.collect)}</span>`, sub: `${short(m.rc)} / ${short(m.ch)}`, ic: 'fees', tone: m.collect > 0.85 ? 'ok' : 'warn', spark: m.received, drill: 'fees', d: { now: m.collect, prev: m.prev.collect, pp: true, id: 'collect' } })}
-    ${kpi({ label: t('k_debt'), value: `<span data-k="debt" data-v="${m.debt}">${short(m.debt)}</span> <small>${t('sum')}</small>`, sub: t('ytd'), ic: 'alert', tone: 'bad', spark: m.charged.map((c, i) => c - m.received[i]), drill: 'members?debt=1', d: { now: m.debt, prev: m.prev.debt, good: 'down', id: 'debt' } })}
+    ${kpi({ label: t('k_debt'), value: `<span data-k="debt" data-v="${m.debt}">${short(m.debt)}</span> <small>${t('sum')}</small>`, sub: t('ytd'), ic: 'alert', tone: 'bad', spark: m.charged.map((c, i) => c - m.received[i]), drill: 'fees', d: { now: m.debt, prev: m.prev.debt, good: 'down', id: 'debt' } })}
     ${kpi({ label: t('k_timely'), value: pct(m.timely), sub: `${t('k_overdue')}: ${num(m.overdue.length)} · ${short(m.overdueSum)}`, ic: 'transfers', tone: m.timely > 0.8 ? 'ok' : 'warn', drill: 'transfers?st=problem', d: { now: m.timely, prev: m.prev.timely, pp: true } })}
   </div>`;
   // KPI set from section 11 of the concept, each with its change vs the end of last month

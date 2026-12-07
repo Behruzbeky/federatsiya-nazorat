@@ -2,17 +2,33 @@ import { allocations } from '../local-records.js';
 import { t } from '../i18n.js';
 import { table, esc, num, short, kpi, date, icon, drawer, pill, bar, pct, downloadCSV } from '../ui.js';
 import { groups, societies, members, expenses, S, orgName, regionName } from '../store.js';
-import { memberRate, memberDebt, byId } from '../data.js';
+import { memberRate, memberDebt, byId, AGG, MEMBERS } from '../data.js';
 import { wire, F, drillBar } from './_common.js';
 
 let rows = [];
+// Each society's pool for its support groups comes from money that reached the bank: the group part of every
+// split actually made (auto or manual, so a manual share above 10% counts), plus 10% of dues not split yet.
+// The pool is shared between the society's groups by the dues their members paid.
+export function groupPools() {
+  const pool = {};
+  for (const s of societies()) {
+    const done = allocations.filter((a) => !a.voided && a.society === s.id && a.rule === 'R-5.9');
+    const splitBase = done.reduce((n, a) => n + a.amount, 0);
+    const splitGroups = done.reduce((n, a) => n + (a.rows.find((r) => r.to === 'groups')?.sum || 0), 0);
+    const received = AGG[s.id].received.reduce((x, y) => x + y, 0);
+    pool[s.id] = Math.floor(Math.max(0, received - splitBase) * 0.1) + splitGroups;
+  }
+  return pool;
+}
 function build() {
-  const fees = {}; const cnt = {};
+  const fees = {}; const cnt = {}; const socFees = {};
   for (const m of members()) { fees[m.group] = (fees[m.group] || 0) + m.paid * memberRate(m); cnt[m.group] = (cnt[m.group] || 0) + 1; }
+  for (const m of MEMBERS) socFees[m.society] = (socFees[m.society] || 0) + m.paid * memberRate(m); // weights over the WHOLE society
+  const pool = groupPools();
   const ex = {}; const exDoc = {};
   for (const e of expenses()) { ex[e.group] = (ex[e.group] || 0) + e.amount; if (e.doc) exDoc[e.group] = (exDoc[e.group] || 0) + e.amount; }
   rows = groups().map((g) => {
-    const alloc = Math.floor((fees[g.id] || 0) * 0.1);
+    const alloc = Math.floor((pool[g.society] || 0) * (fees[g.id] || 0) / (socFees[g.society] || 1));
     const spent = ex[g.id] || 0;
     return { g, n: cnt[g.id] || 0, fees: fees[g.id] || 0, alloc, spent, bal: alloc - spent, docs: (exDoc[g.id] || 0) / ((ex[g.id] || 0) || 1) };
   });

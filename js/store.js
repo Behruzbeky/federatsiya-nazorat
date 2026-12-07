@@ -1,6 +1,6 @@
 import { saveLocal } from './local-records.js';
 // Session state, role-based scope and derived metrics.
-import { REGIONS, SOCIETIES, GROUPS, MEMBERS, AGG, OBLIGATIONS, BANK, REGISTERS, EXPENSES, AUDIT, MONTHS, TODAY, byId, memberDebt, workdaysBetween } from './data.js';
+import { REGIONS, SOCIETIES, GROUPS, MEMBERS, AGG, OBLIGATIONS, BANK, REGISTERS, EXPENSES, AUDIT, MONTHS, TODAY, byId, workdaysBetween } from './data.js';
 import { getLang } from './i18n.js';
 
 // perms: view, edit (enter financial data), approve, audit, admin
@@ -77,11 +77,22 @@ export function reconciliationRows() {
 }
 
 /** Monthly charged/received series for the current scope. */
+/** Unpaid dues of a society for January..month `k`: what was charged minus what reached the bank (never below 0).
+ *  The ONE debt formula: dashboard, fees page and reports all use it, so their totals agree. */
+export function societyDebt(id, k = MONTHS - 1) {
+  const a = AGG[id]; let ch = 0, rc = 0;
+  for (let i = 0; i <= k; i++) { ch += a.charged[i]; rc += a.received[i]; }
+  return Math.max(0, ch - rc);
+}
+const groupShare = () => scopeType() === 'group'
+  ? members().length / Math.max(1, MEMBERS.filter((m) => m.society === byId[scopeId()].society).length) : 1;
+export const totalDebt = (k = MONTHS - 1) => societies().reduce((s, x) => s + societyDebt(x.id, k), 0) * groupShare();
+
 export function series() {
   return cached('series', () => {
     const ch = Array(MONTHS).fill(0), rc = Array(MONTHS).fill(0);
     for (const s of societies()) { const a = AGG[s.id]; for (let i = 0; i < MONTHS; i++) { ch[i] += a.charged[i]; rc[i] += a.received[i]; } }
-    if (scopeType() === 'group') { const share = members().length / Math.max(1, MEMBERS.filter((m) => m.society === byId[scopeId()].society).length); for (let i = 0; i < MONTHS; i++) { ch[i] *= share; rc[i] *= share; } }
+    if (scopeType() === 'group') { const share = groupShare(); for (let i = 0; i < MONTHS; i++) { ch[i] *= share; rc[i] *= share; } }
     return { charged: ch, received: rc };
   });
 }
@@ -92,7 +103,7 @@ export function metrics() {
     const active = ms.filter((m) => m.status === 'active').length;
     const { charged, received } = series();
     const ch = charged.reduce((a, b) => a + b, 0), rc = received.reduce((a, b) => a + b, 0);
-    const debt = ms.reduce((s, m) => s + memberDebt(m), 0);
+    const debt = totalDebt();
     const obs = obligations().filter((o) => o.dueDate < TODAY);
     const onTime = obs.filter((o) => o.status === 'done').length;
     const overdue = obligations().filter((o) => ['overdue', 'partial', 'unconfirmed'].includes(o.status));
@@ -109,7 +120,7 @@ export function metrics() {
     const pex = ex.filter((e) => e.date < cut);
     const prev = {
       total: ms.filter((m) => m.joined < cut).length, active: ms.filter((m) => m.status === 'active' && m.joined < cut).length,
-      ch: pch, rc: prc, collect: prc / (pch || 1), debt: debt - (charged[L] - received[L]),
+      ch: pch, rc: prc, collect: prc / (pch || 1), debt: L > 0 ? totalDebt(L - 1) : 0,
       timely: pobs.filter((o) => o.status === 'done').length / (pobs.length || 1),
       overdueN: pover.length, overdueSum: pover.reduce((s, o) => s + (o.amount - (o.status === 'doneLate' ? 0 : o.paid)), 0),
       registers: pregs.filter((r) => r.submitted && r.submitted <= r.due).length / (pregs.length || 1),

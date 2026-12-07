@@ -27,7 +27,7 @@ export function render() {
     { label: `${t('account')} / ${t('society')}`, render: (b) => `<span class="mono">${esc(b.account.slice(0, 5))}…${esc(b.account.slice(-4))}</span><br><small>${esc(byId[b.society]?.name || (b.status === 'matched' && b.region ? t('to_region') : t('unclear')))} · ${esc(regionName(b.region))}</small>` },
     { label: t('amount'), cls: 'r', render: (b) => `<b>${num(b.amount)}</b>` },
     { label: t('status'), render: (b) => pill(b.status) + (b.dupOf ? `<br><small>= ${esc(b.dupOf)}</small>` : '') },
-    { label: '', cls: 'r', render: (b) => (b.status === 'unclear' && can('edit') ? `<button class="btn sm" data-assign="${esc(b.id)}">${t('assign')}</button>` : b.kind === 'memberDues' ? `<a class="btn sm" href="#/distribution?rule=R-5.9&ref=${encodeURIComponent(b.id)}">${t('distribution')}</a>` : '') + receiptActions(b) },
+    { label: '', cls: 'r', render: (b) => (b.status === 'unclear' && can('edit') ? `<button class="btn sm" data-assign="${esc(b.id)}">${t('assign')}</button>` : b.kind === 'memberDues' ? `<a class="btn sm" href="#/distribution?rule=${b.society ? 'R-5.9' : 'R-5.10'}&ref=${encodeURIComponent(b.id)}">${t('distribution')}</a>` : '') + receiptActions(b) },
   ];
   const keep = `m=${f.m}&region=${f.region}&soc=${f.soc}`;
   return `<div class="page-h"><div><h1>${t('bank')}</h1><p>${t('bankOnly')}</p></div><div class="card-a">${can("edit") ? `<button class="btn primary" id="chooseStatement">${icon("upload", 15)} ${t("uploadStatement")}</button>` : ""}<button class="btn" id="bExport">${icon('download', 15)} CSV</button></div></div>

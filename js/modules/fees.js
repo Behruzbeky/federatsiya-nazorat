@@ -1,6 +1,6 @@
 import { t, mon } from '../i18n.js';
 import { table, esc, num, short, pct, bar, card, kpi, downloadCSV, icon, segmented, delta } from '../ui.js';
-import { societies, members, S, regionName, metrics, scopeType } from '../store.js';
+import { societies, members, S, regionName, metrics, scopeType, societyDebt } from '../store.js';
 import { AGG, TARIFFS, MONTHS, BENEFITS, REGIONS } from '../data.js';
 import { F, wire, opt, drillBar } from './_common.js';
 
@@ -18,7 +18,8 @@ export function render() {
     const rc = f.m === 'ytd' ? sum(a.received, k) : a.received[k];
     const pch = k === 0 ? null : f.m === 'ytd' ? sum(a.charged, k - 1) : a.charged[k - 1];
     const prc = k === 0 ? null : f.m === 'ytd' ? sum(a.received, k - 1) : a.received[k - 1];
-    return { s, ch, rc, pch, prc, debt: Math.max(0, ch - rc), pdebt: pch == null ? null : Math.max(0, pch - prc), rate: rc / (ch || 1), prate: pch ? prc / pch : null, n: cnt[s.id] || 0 };
+    const ytd = f.m === 'ytd';
+    return { s, ch, rc, pch, prc, debt: ytd ? societyDebt(s.id, k) : Math.max(0, ch - rc), pdebt: pch == null ? null : ytd ? societyDebt(s.id, k - 1) : Math.max(0, pch - prc), rate: rc / (ch || 1), prate: pch ? prc / pch : null, n: cnt[s.id] || 0 };
   }).sort((a, b) => a.rate - b.rate);
   const tot = rows.reduce((o, r) => ({ ch: o.ch + r.ch, rc: o.rc + r.rc, debt: o.debt + r.debt, pch: o.pch + (r.pch || 0), prc: o.prc + (r.prc || 0), pdebt: o.pdebt + (r.pdebt || 0) }), { ch: 0, rc: 0, debt: 0, pch: 0, prc: 0, pdebt: 0 });
   const hasPrev = !(f.m === '0');
