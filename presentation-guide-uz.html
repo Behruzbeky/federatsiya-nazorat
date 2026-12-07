@@ -1,0 +1,228 @@
+<!doctype html>
+<html lang="uz">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Federatsiya Nazorat — Kengashda namoyish ssenariysi</title>
+<style>
+  :root { --ink: #18253a; --mute: #5b6b82; --line: #d8e0ec; --blue: #175195; --soft: #f3f6fb; --say: #eef6ee; --sayline: #4c9a5a; --warn: #fff6e5; --warnline: #d19a2a; }
+  * { box-sizing: border-box; }
+  body { font: 16.5px/1.55 system-ui, -apple-system, "Segoe UI", sans-serif; color: var(--ink); max-width: 860px; margin: 0 auto; padding: 28px 22px 60px; }
+  h1 { font-size: 26px; margin: 0 0 4px; } h2 { font-size: 20px; margin: 34px 0 10px; padding-top: 10px; border-top: 2px solid var(--line); }
+  h3 { font-size: 17px; margin: 22px 0 6px; } .sub { color: var(--mute); margin: 0 0 14px; }
+  a { color: var(--blue); } .links a { margin-right: 14px; font-weight: 600; }
+  table { width: 100%; border-collapse: collapse; margin: 8px 0; font-size: 15px; } th, td { border: 1px solid var(--line); padding: 6px 9px; text-align: left; vertical-align: top; }
+  th { background: var(--soft); } td.n { text-align: right; white-space: nowrap; }
+  .step { border: 1px solid var(--line); border-radius: 12px; padding: 4px 16px 10px; margin: 14px 0; break-inside: avoid; }
+  .step h3 { display: flex; justify-content: space-between; gap: 10px; } .time { color: var(--mute); font-weight: 500; white-space: nowrap; }
+  .do { margin: 6px 0; } .do ol { margin: 4px 0; padding-left: 22px; } .do li { margin: 3px 0; }
+  .say { background: var(--say); border-left: 4px solid var(--sayline); border-radius: 6px; padding: 8px 12px; margin: 8px 0; font-style: italic; }
+  .see { color: var(--mute); margin: 6px 0; } .see b { color: var(--ink); }
+  .note { background: var(--warn); border-left: 4px solid var(--warnline); border-radius: 6px; padding: 8px 12px; margin: 10px 0; }
+  .ui { font-weight: 600; background: var(--soft); border: 1px solid var(--line); border-radius: 5px; padding: 0 5px; white-space: nowrap; }
+  .role { font-weight: 700; color: var(--blue); }
+  dl.qa dt { font-weight: 700; margin-top: 12px; } dl.qa dd { margin: 3px 0 0; }
+  ul.check { list-style: none; padding-left: 0; } ul.check li::before { content: "☐ "; font-size: 18px; }
+  @media print { body { font-size: 11pt; padding: 0; max-width: none; } .links { display: none; } h2 { break-after: avoid; } .say { background: none; } }
+</style>
+</head>
+<body>
+
+<h1>Federatsiya Nazorat — Federatsiya Kengashida namoyish ssenariysi</h1>
+<p class="sub">2026-yil 25-dekabr · taxminan 15 daqiqa va savollar · chop etish: Ctrl+P</p>
+<p class="links"><a href="./">Tizimni ochish</a><a href="./presentation-statement.csv" download>Namoyish uchun koʻchirmani yuklab olish</a><a href="./presentation-guide.html">Русская версия</a></p>
+
+<p>Namoyish bitta toʻlov atrofida quriladi: aʼzolik badali bankka tushadi, tizim ajratmalarni oʻzi hisoblaydi (20% hududga, 10% Federatsiyaga),
+buxgalter toʻlov topshiriqnomalarini beradi, pulni oluvchilar toʻlovni bank hujjati bilan tasdiqlaydi, rahbariyat esa natijani hisobotda koʻradi.
+Har bir amalni hayotda unga masʼul boʻlgan shaxs bajaradi: tizimga toʻrt xil rol bilan kirish kerak.</p>
+
+<table>
+  <tr><th>Qism</th><th>Kirish oynasidagi rol</th><th>Vaqt</th></tr>
+  <tr><td>1. Kirish soʻzi</td><td>—</td><td class="n">1 daq</td></tr>
+  <tr><td>2. Umumiy manzara</td><td>Markaziy apparat rahbariyati</td><td class="n">2 daq</td></tr>
+  <tr><td>3–6. Koʻchirma, hisob, homiylik, topshiriqnomalar</td><td>Buxgalter</td><td class="n">5 daq</td></tr>
+  <tr><td>7. Toʻlovni tasdiqlash</td><td>Hududiy birlashma rahbari</td><td class="n">2 daq</td></tr>
+  <tr><td>8. Yakun va Kengash uchun hisobot</td><td>Markaziy apparat rahbariyati</td><td class="n">3 daq</td></tr>
+  <tr><td>9. Audit jurnali (vaqt boʻlsa)</td><td>Ichki auditor</td><td class="n">1 daq</td></tr>
+  <tr><td>10. Xulosa</td><td>—</td><td class="n">1 daq</td></tr>
+</table>
+
+<h2>Tayyorgarlik — boshlanishdan 30 daqiqa oldin</h2>
+<ul class="check">
+  <li>Noutbuk zaryadlangan va quvvatga ulangan, proyektor ishlayapti, ekran kengligi kamida 1366 px.</li>
+  <li>Internet bor (tizim tarmoqdan ochiladi). Zaxira varianti — telefondan internet tarqatish.</li>
+  <li>Tizim Chrome yoki Edge’da ochilgan, masshtab 100% (Ctrl+0). Ortiqcha varaqlar va bildirishnomalar yopilgan.</li>
+  <li>Agar kirish oynasi oʻrniga darhol boshqaruv paneli ochilsa, menyu pastidagi <span class="ui">Chiqish</span> tugmasini bosing.</li>
+  <li>Kirish oynasida <span class="ui">Demo maʼlumotlarini tiklash</span> tugmasi ikki marta bosilgan: birinchi bosish tasdiq soʻraydi,
+      ikkinchisi oldingi barcha mashqlarni tozalaydi. «Demo maʼlumotlari tiklandi» degan xabar chiqadi.</li>
+  <li><b>presentation-statement.csv</b> fayli yuqoridagi havola orqali yuklab olingan va Ish stolida turibdi.</li>
+  <li>Yuqori oʻng burchakda <span class="ui">Oʻz</span> tili tanlangan.</li>
+  <li>Excel faylni koʻrsatish uchun Excel yoki LibreOffice oʻrnatilgan.</li>
+  <li>Ushbu ssenariyning chop etilgan nusxasi qoʻl ostida.</li>
+</ul>
+<p class="note">Ssenariydagi raqamlar 25.12.2026 holatiga olingan. Boshqa kuni mashq qilinsa, muddati oʻtganlik koʻrsatkichlari biroz farq qilishi mumkin — bu normal:
+tizim muddatlarni joriy sanadan hisoblaydi. Ajratma summalari (21 760, 10 880 va h.k.) hech qachon oʻzgarmaydi.
+Topshiriqnoma sanasi va jurnal vaqti namoyish kunining haqiqiy sanasini koʻrsatadi.</p>
+
+<h2>Namoyish tartibi</h2>
+
+<div class="step">
+  <h3>1. Kirish soʻzi <span class="time">1 daq</span></h3>
+  <div class="say">«Bugungi kunda aʼzolik badallaridan ajratmalar — 20% hududiy birlashmaga va 10% Federatsiyaga, birlashma badalni bevosita yigʻganda esa
+  36% — qoʻlda hisoblanadi va kim qancha oʻtkazgani, qayerda muddat oʻtgani toʻliq koʻrinmaydi. Tizim buni qanday avtomatik bajarishini koʻrsataman:
+  bank koʻchirmasidagi satrdan Kengash uchun hisobotgacha».</div>
+</div>
+
+<div class="step">
+  <h3>2. Umumiy manzara <span class="time">2 daq</span></h3>
+  <div class="do"><ol>
+    <li>Kirish oynasida <span class="role">Markaziy apparat rahbariyati</span> rolini tanlang, <span class="ui">Kirish</span> tugmasini bosing.</li>
+    <li>Yuqoridagi toʻrtta kartochkani koʻrsating.</li>
+    <li><span class="ui">Qarzdorlik</span> kartochkasini bosing — har bir jamiyat boʻyicha jadval ochiladi.</li>
+    <li><span class="ui">Boshqaruv paneli</span>ga qayting.</li>
+  </ol></div>
+  <p class="see">Ekranda: aʼzolar soni <b>5 943</b> (reyestrda jami 6 601), badallar yigʻiluvchanligi <b>78.5%</b> (694.4 mln dan 545.4 mln),
+  qarzdorlik <b>149.1 mln soʻm</b>, oʻtkazmalar oʻz vaqtida <b>77.2%</b>, muddati oʻtgan <b>132</b> ta oʻtkazma, 26.8 mln.</p>
+  <div class="say">«Bu butun Federatsiya bitta ekranda. Har qanday raqam oʻzi olingan roʻyxatni ochadi: qarzdorlikni bosaman — va uni
+  har bir jamiyat kesimida koʻraman. Raqamlarga ishonib qolish shart emas, ularni tekshirish mumkin».</div>
+</div>
+
+<div class="step">
+  <h3>3. Bank koʻchirmasini yuklash <span class="time">1.5 daq</span></h3>
+  <div class="do"><ol>
+    <li>Menyu pastida <span class="ui">Chiqish</span>ni bosing. <span class="role">Buxgalter</span> (Samarqand sh. jamiyati) rolini tanlang, <span class="ui">Kirish</span>.</li>
+    <li><span class="ui">Bank tushumlari</span> boʻlimini oching, <span class="ui">Koʻchirma yuklash (CSV)</span> tugmasini bosing va Ish stolidagi faylni tanlang.</li>
+  </ol></div>
+  <p class="see">Pastda chiqadi: <b>«Yuklandi: 2 ta, takroriy: 0 ta · 1 ta badal avtomatik taqsimlandi · Rad etildi: 1 ta»</b>.
+  Oʻngda panel ochiladi: 4-satr, <b>SOVET-03</b> — «Sana joriy yildan tashqarida yoki kelajakda».</p>
+  <div class="say">«Koʻchirmada uchta toʻlov bor. Aʼzolik badalini tizim oʻzi tanidi va darhol taqsimladi. Homiylik toʻlovini buxgalter qaroriga
+  qoldirdi. 31-dekabr — kelajakdagi sana bilan kelgan satrni esa qabul qilmadi va sababini koʻrsatdi. Xato satrlar jimgina oʻtib ketmaydi,
+  ularni Excel’ga chiqarib tuzatish mumkin. Xuddi shu koʻchirma qayta yuklansa, toʻlovlar ikki marta hisoblanmaydi — har bir bank operatsiyasi bir marta hisobga olinadi».</div>
+  <div class="do">Panelni <span class="ui">×</span> belgisi bilan yoping.</div>
+</div>
+
+<div class="step">
+  <h3>4. Ajratmalar hisobi <span class="time">1 daq</span></h3>
+  <div class="do"><ol>
+    <li>Jadvalda <b>SOVET-01</b> satrini toping (108 800 soʻm, «Aniqlangan») va undagi <span class="ui">Ajratmalar hisobi</span> tugmasini bosing.</li>
+    <li>Pastdagi yakuniy jadvalgacha aylantiring.</li>
+  </ol></div>
+  <table>
+    <tr><th>Oluvchi</th><th>Ulush</th><th>Summa, soʻm</th></tr>
+    <tr><td>Hududiy birlashmaga</td><td>20%</td><td class="n">21 760</td></tr>
+    <tr><td>Federatsiya markaziy apparatiga</td><td>10%</td><td class="n">10 880</td></tr>
+    <tr><td>Jamiyat ixtiyorida</td><td>60%</td><td class="n">65 280</td></tr>
+    <tr><td>Tayanch guruhlarni qoʻllab-quvvatlash</td><td>10%</td><td class="n">10 880</td></tr>
+    <tr><th>Jami</th><th>100%</th><th class="n">108 800 ✓</th></tr>
+  </table>
+  <div class="say">«Hisob Ustav boʻyicha, yuklash paytida avtomatik bajarildi. Oʻngda har bir stavka Ustav va Tartibning qaysi bandiga asoslangani koʻrsatilgan.
+  Stavkalar oʻzgarsa, yangi versiya faqat kuchga kirgan sanadan amal qiladi, oʻtgan oylar qayta hisoblanmaydi».</div>
+</div>
+
+<div class="step">
+  <h3>5. Homiylik toʻlovi <span class="time">1 daq</span></h3>
+  <div class="do"><ol>
+    <li><span class="ui">Bank tushumlari</span>ga qayting. <b>SOVET-02</b> satrida (500 000, «Aniqlik kiritish talab etiladi») <span class="ui">Biriktirish</span>ni bosing.</li>
+    <li>Manba: <span class="ui">Homiylik</span>. Asos: «Homiylik shartnomasi №12». <span class="ui">Saqlash</span>ni bosing.</li>
+  </ol></div>
+  <div class="say">«Homiylik yordami aʼzolik badali emas, undan 20/10 ajratmalar hisoblanmaydi. Bunday qarorni inson qabul qiladi,
+  tizim esa kim va qaysi asosda qabul qilganini yozib qoʻyadi».</div>
+</div>
+
+<div class="step">
+  <h3>6. Toʻlov topshiriqnomalari <span class="time">1.5 daq</span></h3>
+  <div class="do"><ol>
+    <li><span class="ui">Oʻtkazmalar nazorati</span>ni oching. Jadval ustida <span class="ui">Barchasi</span>ni tanlang, qidiruv maydoniga <b>SOVET-01</b> deb yozing.</li>
+    <li>Ikki majburiyat koʻrinadi: hududga 21 760 va markaziy apparatga 10 880, toʻlov muddati <b>08.01.2027</b>.</li>
+    <li>Ikkala satrda ham <span class="ui">Topshiriqnoma yaratish</span>ni bosing.</li>
+  </ol></div>
+  <p class="see">Ikkala satr holati <b>«Topshiriqnoma berildi»</b> boʻladi, topshiriqnoma raqami paydo boʻladi.</p>
+  <div class="say">«Muddat oʻzi hisoblandi: keyingi oyning beshinchi ish kuni, dam olish va bayram kunlari hisobga olingan. Eʼtibor bering:
+  buxgalterda toʻlovni tasdiqlash tugmasi yoʻq. Pulni oluvchi tasdiqlaydi — topshiriqnoma bergan shaxs oʻz toʻlovini oʻzi tasdiqlay olmaydi».</div>
+</div>
+
+<div class="step">
+  <h3>7. Oluvchi tomonidan toʻlovni tasdiqlash <span class="time">2 daq</span></h3>
+  <div class="do"><ol>
+    <li><span class="ui">Chiqish</span> → <span class="role">Hududiy birlashma rahbari</span> (Samarqand viloyati) → <span class="ui">Kirish</span>.</li>
+    <li><span class="ui">Oʻtkazmalar nazorati</span> → <span class="ui">Barchasi</span> → qidiruv <b>SOVET-01-region</b>.</li>
+    <li><span class="ui">Bank tasdigʻini biriktirish</span>ni bosing. Raqam: <b>BNK-458812</b>, sana: <b>24.12.2026</b>, summa: <b>20 000</b> (ataylab kamroq). <span class="ui">Saqlash</span>.</li>
+  </ol></div>
+  <p class="see">Holat: <b>«Qisman»</b>, qoldiq <b>1 760</b> soʻm.</p>
+  <div class="say">«Hudud 21 760 dan 20 000 soʻm oldi. Tizim buni koʻradi va 1 760 qoldiqni nazoratda ushlaydi. Muddat hali kelmagan, shuning uchun bu kechikish emas.
+  Agar 9-yanvargacha qoldiq kelmasa, oʻtkazma muddati oʻtgan hisoblanadi va eskalatsiya zanjiri boʻyicha ketadi: buxgalterga, rahbarga, yuqori turuvchi tashkilotga, moliyaviy nazoratga».</div>
+</div>
+
+<div class="step">
+  <h3>8. Rahbariyat uchun yakun va Kengash uchun hisobot <span class="time">3 daq</span></h3>
+  <div class="do"><ol>
+    <li><span class="ui">Chiqish</span> → <span class="role">Markaziy apparat rahbariyati</span> → <span class="ui">Kirish</span>.</li>
+    <li><span class="ui">Oʻtkazmalar nazorati</span> → <span class="ui">Barchasi</span> → qidiruv <b>SOVET-01-center</b> → <span class="ui">Bank tasdigʻini biriktirish</span>.
+        Raqam <b>BNK-458813</b>, sana <b>24.12.2026</b>, summa <b>10 880</b> → <span class="ui">Saqlash</span>. Holat — <b>«Bajarildi»</b>.</li>
+    <li><span class="ui">Hisobotlar</span>ni oching. <span class="ui">Kengash uchun yillik hisobot</span> kartochkasida <span class="ui">Excel</span>ni bosing va yuklangan faylni oching.</li>
+    <li>Uchta varaqni koʻrsating: <b>Hududlar</b>, <b>Jamiyatlar</b>, <b>Federatsiyaga oʻtkazmalar</b> (oylar boʻyicha).</li>
+    <li>Xohishga koʻra: oʻsha kartochkadagi <span class="ui">PDF</span> tugmasi chop etish oynasini ochadi, u yerda «PDF sifatida saqlash»ni tanlash mumkin.</li>
+  </ol></div>
+  <div class="say">«Bu ilgari haftalab yigʻilgan yillik hisobot: har bir hudud va jamiyat boʻyicha — qancha hisoblangan, qancha tushgan, hududga va
+  Federatsiyaga qancha oʻtishi kerak, aslida qancha oʻtkazilgan va nechta oʻtkazma muddati oʻtgan. U joriy kun holatiga bitta tugma bilan tuziladi».</div>
+</div>
+
+<div class="step">
+  <h3>9. Audit jurnali <span class="time">vaqt boʻlsa, 1 daq</span></h3>
+  <div class="do"><ol>
+    <li><span class="ui">Chiqish</span> → <span class="role">Ichki auditor</span> → <span class="ui">Kirish</span> → <span class="ui">Audit jurnali</span>, qidiruv <b>SOVET</b>.</li>
+  </ol></div>
+  <p class="see">Namoyishning barcha qadamlari koʻrinadi: homiylik toʻlovini kim biriktirgani, topshiriqnomalarni kim bergani (D. Rahimova), toʻlovni kim tasdiqlagani (J. Nazarov, B. Toshmatov), summalar va bank hujjatlari raqamlari bilan.</p>
+  <div class="say">«Har bir amal yozib boriladi: kim, qachon va qaysi asosda. Jurnal yozuvlari oʻchirilmaydi va tahrirlanmaydi».</div>
+</div>
+
+<div class="step">
+  <h3>10. Xulosa <span class="time">1 daq</span></h3>
+  <div class="say">«Biz pulning toʻliq yoʻlini koʻrsatdik: bank koʻchirmasidan Kengashga hisobotgacha, Ustav boʻyicha avtomatik hisob,
+  vazifalar taqsimoti va toʻliq jurnal bilan. Ishga tushirish uchun Kengash qarori kerak, shundan soʻng tizimni Oʻzbekistondagi serverda
+  joylashtiramiz, xodimlarga ikki bosqichli himoyali hisob qaydnomalarini yaratamiz va buxgalterlarni oʻqitamiz».</div>
+</div>
+
+<h2>Agar biror narsa notoʻgʻri ketsa</h2>
+<table>
+  <tr><th>Nima boʻldi</th><th>Nima qilish kerak</th></tr>
+  <tr><td>Boshqa rol bilan kirib qolindi</td><td>Menyu pastidagi <span class="ui">Chiqish</span> va kerakli rolni tanlash.</td></tr>
+  <tr><td>Yuklashdan keyin «takroriy: 2 ta» deb yozildi</td><td>Koʻchirma mashqda yuklangan. Chiqish, kirish oynasida <span class="ui">Demo maʼlumotlarini tiklash</span>ni ikki marta bosish, 3-qismdan boshlash.</td></tr>
+  <tr><td>«Topshiriqnoma yaratish» yoki «Bank tasdigʻini biriktirish» tugmasi yoʻq</td><td>Rolni va <span class="ui">Barchasi</span> filtri tanlanganini tekshiring. Topshiriqnomani Buxgalter yaratadi, oluvchi tasdiqlaydi.</td></tr>
+  <tr><td>Oʻngdagi panel ekranni yopib qoʻydi</td><td>Panel tepasidagi <span class="ui">×</span> yoki Esc tugmasi.</td></tr>
+  <tr><td>Internet uzildi</td><td>Sahifani yangilamang va varaqni yopmang: ochiq turgan tizim tarmoqsiz ishlashda davom etadi. Telefondan internet tarqating — shundan keyin yangilash mumkin, namoyish maʼlumotlari brauzerda saqlanadi.</td></tr>
+  <tr><td>Paneldagi raqamlar ssenariydan biroz farq qiladi</td><td>Agar namoyish 25-dekabrda boʻlmasa, normal: muddati oʻtganlik joriy sanadan hisoblanadi.</td></tr>
+</table>
+
+<h2>Savollarga javoblar</h2>
+<dl class="qa">
+  <dt>Maʼlumotlar qayerda saqlanadi? Bu qonuniymi?</dt>
+  <dd>Shaxsga doir maʼlumotlar toʻgʻrisidagi qonun talabiga koʻra, Oʻzbekistondagi serverda. Hozir namoyishda maʼlumotlar namunaviy va faqat shu brauzerda saqlanadi.</dd>
+  <dt>Kim nimani koʻradi?</dt>
+  <dd>Har kim faqat oʻziga tegishlisini: jamiyat — oʻz jamiyatini, hudud — oʻz jamiyatlarini, markaziy apparat — butun Federatsiyani. Rollar «Qoidalar va rollar» boʻlimida sozlanadi.</dd>
+  <dt>Buxgalter xato qilsa yoki oʻtgan sana bilan tuzatmoqchi boʻlsa-chi?</dt>
+  <dd>Yopilgan oyni oʻzgartirib boʻlmaydi. Uni faqat hudud yoki markaz sababini koʻrsatib qayta ochishi mumkin, bu jurnalga yoziladi. Toʻlov manbasini tuzatishda dastlabki maʼlumotlar tarixda saqlanadi.</dd>
+  <dt>Bitta toʻlov ikki marta hisoblanishi mumkinmi?</dt>
+  <dd>Yoʻq. Har bir bank operatsiyasining raqami saqlanadi, xuddi shu koʻchirma qayta yuklansa «takroriy» deb belgilanadi va hisobga olinmaydi.</dd>
+  <dt>Kirish qanday himoyalangan?</dt>
+  <dd>Serverda ishga tushirilgandan soʻng: hisob qaydnomalarini administrator yaratadi, mustaqil roʻyxatdan oʻtish yoʻq; parol kamida 12 belgi va ikkinchi omil — telefondagi ilovadan kod; ishdan ketganda kirish darhol oʻchiriladi. Administrator moliyaviy amallarni tasdiqlay olmaydi.</dd>
+  <dt>Koʻchirmani har doim qoʻlda yuklash kerakmi?</dt>
+  <dd>Birinchi bosqichda — ha, internet-bankdan fayl sifatida. Bank API orqali koʻchirmalarni avtomatik olish — keyingi bosqich, bank bilan kelishuv va xavfsizlikni baholashdan keyin.</dd>
+  <dt>Ajratma foizlari oʻzgarsa-chi?</dt>
+  <dd>Kuchga kirish sanasi koʻrsatilgan qoidaning yangi versiyasi kiritiladi. U faqat shu sanadan amal qiladi, oʻtgan hisoblar oʻzgarmaydi. Oʻzgartirish ikki bosqichli tasdiqdan oʻtadi.</dd>
+  <dt>Muddatlarda bayramlar hisobga olinadimi?</dt>
+  <dd>Ha, muddatlar Oʻzbekiston bayramlarini hisobga olgan holda ish kunlarida hisoblanadi. 2027-yil uchun Ramazon va Qurbon hayitining tasdiqlangan sanalari kerak — ularni ishlab chiquvchilarga berish lozim.</dd>
+  <dt>Telefonda ishlaydimi?</dt>
+  <dd>Ha. Telefonda jadvallar kartochka koʻrinishida chiqadi, barcha boʻlimlar ochiq.</dd>
+  <dt>Aʼzo ish beruvchi qaydnomasi orqali ortiqcha toʻlagan boʻlsa-chi?</dt>
+  <dd>Ortiqcha toʻlov yoʻqolmaydi — u avans sifatida saqlanadi va reyestrda hamda aʼzo kartochkasida koʻrinadi.</dd>
+</dl>
+
+<h2>Namoyishdan keyin</h2>
+<ul class="check">
+  <li>Kirish oynasida <span class="ui">Demo maʼlumotlarini tiklash</span>ni ikki marta bosish, keyingi namoyish toza maʼlumotlardan boshlansin.</li>
+  <li>Kengash savollari va qabul qilingan qarorlarni yozib, ishlab chiquvchilarga berish.</li>
+</ul>
+
+</body>
+</html>
