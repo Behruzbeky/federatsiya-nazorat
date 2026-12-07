@@ -239,7 +239,7 @@ body.in-app .glow { opacity: calc(.14 * var(--glow-op)); }
 .tip { position: fixed; z-index: 50; pointer-events: none; padding: 6px 10px; border-radius: 10px; font-size: 12px; font-weight: 600; background: var(--pop); border: 1px solid var(--line2); }
 .toasts { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); z-index: 60; display: grid; gap: 8px; }
 .toast { display: flex; gap: 10px; align-items: center; padding: 11px 16px; border-radius: 14px; background: var(--pop); border: 1px solid var(--line2); font-size: 13px; font-weight: 550; box-shadow: 0 20px 40px rgba(0,20,60,.25); animation: rise .25s; transition: opacity .3s, transform .3s; }
-.toast.ok .ic { color: var(--ok); } .toast.bad .ic { color: var(--bad-t); } .toast.out { opacity: 0; transform: translateY(8px); }
+.toast.ok .ic { color: var(--ok); } .toast.bad .ic { color: var(--bad-t); } .toast.warn .ic { color: var(--warn); } .toast.out { opacity: 0; transform: translateY(8px); }
 
 /* ---------- Responsive (prepares the later mobile app) ---------- */
 @media (max-width: 1200px) { .g4 { grid-template-columns: repeat(2, minmax(0, 1fr)); } .g-main { grid-template-columns: 1fr; } .pipeline { grid-template-columns: repeat(4, 1fr); } .user .meta { display: none; } }

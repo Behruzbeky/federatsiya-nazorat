@@ -26,7 +26,7 @@ const D = {
     k_overdue: 'Muddati oʻtgan', k_registers: 'Reyestrlar oʻz vaqtida', k_discrep: 'Taqsimot tafovuti', k_docs: 'Xarajatlar hujjat bilan',
     received: 'Tushum', charged: 'Hisoblangan', plan: 'Reja', fact: 'Fakt', ytd: 'yil boshidan', thisMonth: 'shu oy',
     receiptsByMonth: 'Tushumlar dinamikasi', regionsRank: 'Hududlar toʻlov intizomi', overdueList: 'Muddati oʻtgan majburiyatlar',
-    distShare: 'Oktyabr taqsimoti', deadlines: 'Yaqin muddatlar', pipeline: 'Pul oqimi zanjiri',
+    distShare: '{m} taqsimoti', deadlines: 'Yaqin muddatlar', pipeline: 'Pul oqimi zanjiri',
     p1: 'Aʼzo', p2: 'Badal hisoblandi', p3: 'Bankka tushdi', p4: 'Ajratma hisoblandi', p5: 'Toʻlov topshiriqnomasi', p6: 'Bank tasdigʻi', p7: 'Hisobot', p8: 'Audit',
     // table/common
     name: 'F.I.Sh.', id: 'ID', status: 'Holat', date: 'Sana', amount: 'Summa', sum: 'soʻm', actions: 'Amallar', details: 'Batafsil',
@@ -83,7 +83,7 @@ const D = {
     k_members: 'Членов Федерации', k_collect: 'Собираемость взносов', k_debt: 'Задолженность', k_timely: 'Своевременность перечислений', k_overdue: 'Просрочено',
     k_registers: 'Реестры в срок', k_discrep: 'Расхождение распределения', k_docs: 'Расходы с документами', received: 'Поступления', charged: 'Начислено', plan: 'План', fact: 'Факт',
     ytd: 'с начала года', thisMonth: 'за месяц', receiptsByMonth: 'Динамика поступлений', regionsRank: 'Платежная дисциплина территорий', overdueList: 'Просроченные обязательства',
-    distShare: 'Распределение за октябрь', deadlines: 'Ближайшие сроки', pipeline: 'Цепочка движения средств',
+    distShare: 'Распределение за {m}', deadlines: 'Ближайшие сроки', pipeline: 'Цепочка движения средств',
     p1: 'Член', p2: 'Начисление', p3: 'Поступление', p4: 'Расчет отчислений', p5: 'Платежное поручение', p6: 'Подтверждение банка', p7: 'Отчет', p8: 'Аудит',
     name: 'Ф.И.О.', status: 'Статус', date: 'Дата', amount: 'Сумма', sum: 'сум', actions: 'Действия', details: 'Подробнее', filter: 'Фильтр', export: 'Экспорт', import: 'Импорт',
     add: 'Добавить', save: 'Сохранить', cancel: 'Отмена', close: 'Закрыть', total: 'Итого', count: 'Кол-во', page: 'стр.', of: 'из', rows: 'строк', noData: 'Нет данных',
@@ -124,7 +124,7 @@ const D = {
     r_group: 'Support group head', r_auditor: 'Internal auditor', r_admin: 'System administrator', republic: 'Republic', region: 'Region', society: 'Society', group: 'Support group', center: 'Central office', all: 'All',
     k_members: 'Members', k_collect: 'Fee collection rate', k_debt: 'Arrears', k_timely: 'On-time transfers', k_overdue: 'Overdue', k_registers: 'Registers on time', k_discrep: 'Allocation variance', k_docs: 'Expenses documented',
     received: 'Received', charged: 'Charged', plan: 'Plan', fact: 'Actual', ytd: 'year to date', thisMonth: 'this month', receiptsByMonth: 'Receipts trend', regionsRank: 'Regional payment discipline',
-    overdueList: 'Overdue obligations', distShare: 'October allocation', deadlines: 'Upcoming deadlines', pipeline: 'Money flow chain',
+    overdueList: 'Overdue obligations', distShare: '{m} allocation', deadlines: 'Upcoming deadlines', pipeline: 'Money flow chain',
     p1: 'Member', p2: 'Fee charged', p3: 'Bank receipt', p4: 'Allocation', p5: 'Payment order', p6: 'Bank confirmation', p7: 'Report', p8: 'Audit',
     name: 'Full name', status: 'Status', date: 'Date', amount: 'Amount', sum: 'UZS', actions: 'Actions', details: 'Details', filter: 'Filter', export: 'Export', import: 'Import', add: 'Add', save: 'Save',
     cancel: 'Cancel', close: 'Close', total: 'Total', count: 'Count', page: 'page', of: 'of', rows: 'rows', noData: 'No data', from: 'From', to: 'To', period: 'Period', due: 'Due', paid: 'Paid', left: 'Outstanding',
@@ -183,6 +183,17 @@ Object.assign(D.en,{storageCorrupt:'The data saved in this browser was damaged �
 Object.assign(D.uz,{"sampleCsv": "Namuna CSV"});
 Object.assign(D.ru,{"sampleCsv": "Пример CSV"});
 Object.assign(D.en,{"sampleCsv": "Sample CSV"});
+// import rejections
+Object.assign(D.uz,{"rejectedN": "Rad etildi: {n} ta", "h_line": "Satr", "h_reason": "Sabab", "rj_cols": "Ustunlar yetarli emas (kamida: id; sana; summa)", "rj_id": "Tranzaksiya raqami notoʻgʻri", "rj_acc": "Hisob raqami 20 belgidan iborat boʻlishi kerak", "rj_amt": "Summa notoʻgʻri yoki nolga teng", "rj_date": "Sana notoʻgʻri (KK.OO.YYYY)", "rj_period": "Sana joriy yildan tashqarida yoki kelajakda", "rj_scope": "Hisob sizning hududingizga tegishli emas", "rj_closed": "Bu oy yopilgan — avval qayta oching"});
+Object.assign(D.ru,{"rejectedN": "Отклонено: {n}", "h_line": "Строка", "h_reason": "Причина", "rj_cols": "Не хватает столбцов (нужно минимум: id; дата; сумма)", "rj_id": "Неверный номер операции", "rj_acc": "Номер счёта должен состоять из 20 символов", "rj_amt": "Сумма неверна или равна нулю", "rj_date": "Неверная дата (ДД.ММ.ГГГГ)", "rj_period": "Дата вне текущего года или в будущем", "rj_scope": "Счёт не относится к вашей зоне", "rj_closed": "Месяц закрыт — сначала откройте его заново"});
+Object.assign(D.en,{"rejectedN": "Rejected: {n}", "h_line": "Line", "h_reason": "Reason", "rj_cols": "Too few columns (need at least id; date; amount)", "rj_id": "Invalid transaction ID", "rj_acc": "Account number must be 20 characters", "rj_amt": "Amount is invalid or zero", "rj_date": "Invalid date (DD.MM.YYYY)", "rj_period": "Date outside the current year or in the future", "rj_scope": "Account is outside your scope", "rj_closed": "Month is closed: reopen it first"});
+Object.assign(D.uz,{"advance": "Avans", "advanceKept": "Qarzdan ortiq {n} soʻm aʼzoning avansi sifatida saqlandi"});
+Object.assign(D.ru,{"advance": "Аванс (переплата)", "advanceKept": "Сверх долга {n} сум сохранено как аванс члена"});
+Object.assign(D.en,{"advance": "Advance (overpaid)", "advanceKept": "{n} UZS above the debt kept as the member's advance"});
+// plural forms and audit kinds
+Object.assign(D.uz,{"rows_one": "qator", "rows_few": "qator", "rows_many": "qator", "ak_login": "Kirish", "ak_import": "Koʻchirma", "ak_confirm": "Bank tasdigʻi", "ak_order": "Topshiriqnoma", "ak_member": "Aʼzo", "ak_rule": "Qoida", "ak_register": "Reyestr", "ak_task": "Topshiriq"});
+Object.assign(D.ru,{"rows_one": "строка", "rows_few": "строки", "rows_many": "строк", "ak_login": "Вход", "ak_import": "Выписка", "ak_confirm": "Подтверждение банка", "ak_order": "Поручение", "ak_member": "Член", "ak_rule": "Правило", "ak_register": "Реестр", "ak_task": "Задача"});
+Object.assign(D.en,{"rows_one": "row", "rows_few": "rows", "rows_many": "rows", "ak_login": "Sign-in", "ak_import": "Statement", "ak_confirm": "Bank confirmation", "ak_order": "Payment order", "ak_member": "Member", "ak_rule": "Rule", "ak_register": "Register", "ak_task": "Task"});
 // demo reset
 Object.assign(D.uz,{"resetDemo": "Demo maʼlumotlarini tiklash", "resetConfirm": "Yana bosing — barcha oʻzgarishlar oʻchadi", "resetNote": "Ushbu brauzerda kiritilgan barcha oʻzgarishlar (koʻchirmalar, taqsimotlar, yopilgan oylar, jurnal) oʻchiriladi va namunaviy maʼlumotlar qayta yuklanadi.", "resetDone": "Demo maʼlumotlari tiklandi"});
 Object.assign(D.ru,{"resetDemo": "Сбросить демо-данные", "resetConfirm": "Нажмите ещё раз — все изменения удалятся", "resetNote": "Все изменения, сделанные в этом браузере (выписки, распределения, закрытые месяцы, журнал), удаляются, и демо-данные загружаются заново.", "resetDone": "Демо-данные восстановлены"});
@@ -200,6 +211,8 @@ D.ru.app = D.en.app = D.uz.app;
 let lang = 'uz';
 try { lang = localStorage.getItem('fn.lang') || 'uz'; } catch (e) { /* storage blocked */ }
 export const getLang = () => lang;
+/** Count word in the right form: 1 строка, 2 строки, 5 строк; 1 row, 2 rows. Looks up key_one / key_few / key_many, falls back to key. */
+export function tn(n, k) { const f = `${k}_${new Intl.PluralRules(lang).select(n)}`; return (D[lang] && D[lang][f]) || t(k); }
 export function setLang(l) { lang = l; try { localStorage.setItem('fn.lang', l); } catch (e) { /* ignore */ } }
 export function t(k, vars) {
   let s = (D[lang] && D[lang][k]) || D.uz[k] || k;

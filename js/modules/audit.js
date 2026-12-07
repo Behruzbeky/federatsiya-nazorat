@@ -19,7 +19,7 @@ export function render() {
   const cols = [
     { label: t('date'), render: (a) => `<span class="mono">${dtime(a.at)}</span>` },
     { label: t('user'), render: (a) => esc(a.user === 'tizim' ? t('au_system') : a.user) },
-    { label: t('actions'), cls: 'wrap', render: (a) => `<b>${esc(shown(a.text))}</b><br><small class="mono">${esc(a.kind)}</small>` },
+    { label: t('actions'), cls: 'wrap', render: (a) => `<b>${esc(shown(a.text))}</b><br><small>${esc(t('ak_' + a.kind) === 'ak_' + a.kind ? a.kind : t('ak_' + a.kind))}</small>` },
     { label: t('object'), render: (a) => `<span class="mono">${esc(a.obj)}</span>` },
     { label: t('basis'), render: (a) => `<span class="mono">${esc(a.basis)}</span>` },
     { label: 'IP', render: (a) => `<span class="mono">${esc(a.ip)}</span>` },
@@ -34,7 +34,7 @@ export function render() {
       ${kpi({ label: t('login'), value: num(AUDIT.filter((a) => a.kind === 'login').length), sub: t('login'), ic: 'lock', drill: 'audit?kind=login' })}
     </div>
     <section class="card"><div class="toolbar"><input class="inp grow" data-f="q" value="${esc(f.q)}" placeholder="${esc(t('search'))}">
-      <select class="inp" data-f="kind">${opt('', t('all'), f.kind)}${KINDS.map((k) => opt(k, k, f.kind)).join('')}</select></div>
+      <select class="inp" data-f="kind">${opt('', t('all'), f.kind)}${KINDS.map((k) => opt(k, t('ak_' + k), f.kind)).join('')}</select></div>
       ${table(rows, cols, { page: S.pages.audit || 0, id: 'audit', size: 25 })}</section>`;
 }
 export function mount(el, rerender) {

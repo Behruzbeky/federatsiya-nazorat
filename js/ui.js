@@ -1,5 +1,5 @@
 // Small rendering toolkit: string templates + hand-drawn SVG charts (no libraries, instant load).
-import { t, getLang } from './i18n.js';
+import { t, tn, getLang } from './i18n.js';
 
 export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 export const num = (n) => Math.round(n).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
@@ -129,7 +129,7 @@ export function table(rows, cols, { page = 0, size = 25, id = 'tbl', empty, rowD
   const body = slice.length ? slice.map((r, i) => `<tr data-row="${p * size + i}"${rowDrill ? ` class="drill"${drillAttr(...rowDrill(r))}` : ''}>${cols.map((c) => `<td class="${c.cls || ''}" data-label="${esc(c.label || '')}"><span class="cv">${c.render ? c.render(r) : esc(r[c.k])}</span></td>`).join('')}</tr>`).join('')
     : `<tr><td colspan="${cols.length}" class="empty">${esc(empty || t('noData'))}</td></tr>`;
   return `<div class="tbl-wrap"><table class="tbl cards" id="${id}"><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div>
-    <div class="pager"><span>${num(rows.length)} ${t('rows')}</span><div>
+    <div class="pager"><span>${num(rows.length)} ${tn(rows.length, 'rows')}</span><div>
       <button class="btn ghost sm" data-page="${id}:${p - 1}" ${p === 0 ? 'disabled' : ''}>‹</button>
       <span>${p + 1} / ${pages}</span>
       <button class="btn ghost sm" data-page="${id}:${p + 1}" ${p >= pages - 1 ? 'disabled' : ''}>›</button></div></div>`;

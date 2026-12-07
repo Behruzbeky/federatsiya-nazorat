@@ -172,6 +172,8 @@ for (const g of GROUPS) {
 }
 export const memberRate = (m) => TARIFF.monthly * (1 - (BENEFITS[m.benefit] || 0));
 export const memberDebt = (m) => Math.max(0,(m.due - m.paid) * memberRate(m) - (m.payrollCredit || 0));
+/** Paid through payroll beyond what is owed: kept as an advance for the coming months, never dropped. */
+export const memberAdvance = (m) => Math.max(0, Math.round(((m.payrollCredit || 0) - (m.due - m.paid) * memberRate(m)) * 100) / 100);
 
 /* ---------- Monthly aggregates per society ---------- */
 // agg[societyId] = { charged:[10], received:[10], entry:[10] }

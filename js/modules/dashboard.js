@@ -38,11 +38,11 @@ export function render() {
   </div>`;
 
   const chart = card(t('receiptsByMonth'), `<p class="muted small" style="margin:-8px 0 6px">${t('plan')} / ${t('fact')} · <span class="num drill"${drillAttr(`bank?st=matched&m=${MONTHS - 1}`, `${t('received')} · ${mon(MONTHS - 1)}`)}><span data-k="rcMonth" data-v="${last}">${short(last)}</span> ${t('sum')} — ${mon(MONTHS - 1)}</span> ${delta({ now: last, prev: m.prev.month, id: 'month' })}</p>
-      ${areaChart('rcpt', m.charged.slice(from), m.received.slice(from), labels, { unit: t('sum'), planLabel: t('plan'), drill: (i) => [`bank?st=matched&m=${from + i}`, `${t('received')} · ${mon(from + i)} 2026`] })}`,
+      ${areaChart('rcpt', m.charged.slice(from), m.received.slice(from), labels, { unit: t('sum'), planLabel: t('plan'), drill: (i) => [`bank?st=matched&m=${from + i}`, `${t('received')} · ${mon(from + i)} ${YEAR}`] })}`,
   { actions: segmented('dashRange', [['q', t('m3')], ['h', t('m6')], ['year', String(YEAR)]], f.range) });
 
-  const side = card(t('distShare'), `<div style="display:flex;gap:16px;align-items:center;flex-wrap:wrap">
-      <div id="dDonut" class="drill"${drillAttr('distribution', t('distShare'))}>${donut(split.map((r) => ({ v: r.sum, color: COLORS[r.to], tip: `${t('to_' + r.to)}: ${num(r.sum)}` })), { value: short(last), label: `${monFull(MONTHS - 1)} ${YEAR}` })}</div>
+  const side = card(t('distShare', { m: monFull(MONTHS - 1) }), `<div style="display:flex;gap:16px;align-items:center;flex-wrap:wrap">
+      <div id="dDonut" class="drill"${drillAttr('distribution', t('distShare', { m: monFull(MONTHS - 1) }))}>${donut(split.map((r) => ({ v: r.sum, color: COLORS[r.to], tip: `${t('to_' + r.to)}: ${num(r.sum)}` })), { value: short(last), label: `${monFull(MONTHS - 1)} ${YEAR}` })}</div>
       <div style="flex:1;min-width:150px;display:grid;gap:10px">${split.map((r) => `<div style="display:flex;justify-content:space-between;gap:8px;font-size:12.5px"><span><i style="display:inline-block;width:8px;height:8px;border-radius:2px;background:${COLORS[r.to]};margin-right:8px"></i>${esc(t('to_' + r.to))}</span><b>${r.pct}%</b></div>`).join('')}</div>
     </div><div class="drill" style="display:flex;justify-content:center;margin-top:8px"${drillAttr('fees', t('k_collect'))}>${gauge(m.collect, t('k_collect'), 'dGauge')}</div>`);
 

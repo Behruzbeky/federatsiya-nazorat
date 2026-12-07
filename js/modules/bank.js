@@ -70,27 +70,34 @@ function importCSV(text) {
   const known = new Set(BANK.map((b) => b.id));
   const byAcc = new Map(SOCIETIES.map((s) => [s.account, s]));
   let n = 0, d = 0, bad = 0, auto = 0;
+  const rejected = []; // [line number, id, reason key] so the accountant sees what to fix
+  const reject = (no, id, why) => { bad++; rejected.push([no, id || '', why]); };
   if (text.length > 5e6) { toast('CSV > 5 MB', 'bad'); return; }
   const delimiter = text.split(/\r?\n/, 1)[0].includes(';') ? ';' : ',';
   const lines = text.trimEnd().split(/\r?\n/);
   if (lines.length > 20001) { toast('CSV > 20 000', 'bad'); return; }
-  bulk(() => lines.slice(1).forEach((line) => {
+  bulk(() => lines.slice(1).forEach((line, i) => {
+    const no = i + 2;
     const c = splitCSV(line, delimiter);
     if (!line.trim()) return;
-    if (c.length < 3 || !c[0]) { bad++; return; }
+    if (c.length < 3 || !c[0]) return reject(no, c[0], 'rj_cols');
     let [id, dt, amt, payer = '—', acc = '', purpose = '—'] = c;
     // validate at the boundary: strict ids/accounts/amounts, clipped free text (also escaped on render)
-    if (!/^[A-Za-z0-9_-]{1,40}$/.test(id) || (acc && !/^[A-Z0-9]{20}$/.test(acc)) || !/^\d+(?:[.,]\d{1,2})?$/.test(amt.replace(/\s/g,'')) || !/^(?:\d{2}\.\d{2}\.\d{4}|\d{4}-\d{2}-\d{2})$/.test(dt)) { bad++; return; }
+    if (!/^[A-Za-z0-9_-]{1,40}$/.test(id)) return reject(no, id, 'rj_id');
+    if (acc && !/^[A-Z0-9]{20}$/.test(acc)) return reject(no, id, 'rj_acc');
+    if (!/^\d+(?:[.,]\d{1,2})?$/.test(amt.replace(/\s/g,''))) return reject(no, id, 'rj_amt');
+    if (!/^(?:\d{2}\.\d{2}\.\d{4}|\d{4}-\d{2}-\d{2})$/.test(dt)) return reject(no, id, 'rj_date');
     payer = payer.slice(0, 200); purpose = purpose.slice(0, 200);
     const soc = byAcc.get(acc);
-    if (soc && !societies().includes(soc)) { bad++; return; }
+    if (soc && !societies().includes(soc)) return reject(no, id, 'rj_scope');
     if (known.has(id)) { d++; return; }
     const amount = Number(amt.replace(/\s/g, '').replace(',', '.'));
-    if (!Number.isFinite(amount) || amount <= 0) { bad++; return; }
+    if (!Number.isFinite(amount) || amount <= 0) return reject(no, id, 'rj_amt');
     const [dd, mm, yy] = dt.includes('.') ? dt.split('.') : [dt.slice(8, 10), dt.slice(5, 7), dt.slice(0, 4)];
     const when = new Date(+yy || YEAR, (+mm || 10) - 1, +dd || 1);
-    if (+yy !== YEAR || when.getMonth() !== +mm - 1 || when.getDate() !== +dd || +mm > MONTHS || when > TODAY) { bad++; return; } // no future-dated bank rows
-    if(soc && isClosed(soc.id,when.getMonth())) { bad++; return; }
+    if (when.getMonth() !== +mm - 1 || when.getDate() !== +dd) return reject(no, id, 'rj_date');
+    if (+yy !== YEAR || +mm > MONTHS || when > TODAY) return reject(no, id, 'rj_period'); // other year or future-dated
+    if (soc && isClosed(soc.id, when.getMonth())) return reject(no, id, 'rj_closed');
     const row = { id, date: when, month: Math.min(MONTHS - 1, Math.max(0, when.getMonth())), amount: amount, payer, account: acc,
       society: soc?.id || '', region: soc?.region || '', importedBy: S.role.id, purpose, status: 'unclear' };
     n++;
@@ -103,7 +110,19 @@ function importCSV(text) {
     }
   }));
   log('import', `Bank koʻchirmasi yuklandi: ${n} ta, takroriy ${d}, rad etilgan ${bad}, avtomatik taqsimlangan ${auto}`, 'CSV');
-  resetCache(); toast(t('importedN', { n, d }) + (auto ? ' · ' + t('autoSplitN', { n: auto }) : ''));
+  resetCache(); toast(t('importedN', { n, d }) + (auto ? ' · ' + t('autoSplitN', { n: auto }) : '') + (bad ? ' · ' + t('rejectedN', { n: bad }) : ''), bad ? 'warn' : 'ok');
+  if (rejected.length) setTimeout(() => showRejected(rejected), 0);
+}
+
+/** Which rows were not loaded and why, with a file to fix and load again. */
+function showRejected(rej) {
+  const why = {}; rej.forEach((r) => { why[r[2]] = (why[r[2]] || 0) + 1; });
+  drawer(t('rejectedN', { n: rej.length }), `<dl class="kv" style="grid-template-columns:1fr auto">${Object.entries(why).map(([k, c]) => `<dt>${esc(t(k))}</dt><dd class="r"><b>${num(c)}</b></dd>`).join('')}</dl>
+    <div class="tbl-wrap" style="margin:12px 0"><table class="tbl"><thead><tr><th>${t('h_line')}</th><th>ID</th><th>${t('h_reason')}</th></tr></thead><tbody>
+    ${rej.slice(0, 100).map(([no, id, k]) => `<tr><td class="r">${no}</td><td class="mono">${esc(id)}</td><td>${esc(t(k))}</td></tr>`).join('')}</tbody></table></div>
+    ${rej.length > 100 ? `<p class="muted small">… +${num(rej.length - 100)}</p>` : ''}
+    <button class="btn" id="rejX">${icon('download', 14)} Excel</button>`);
+  document.getElementById('rejX').addEventListener('click', () => downloadXLSX('rad-etilgan-satrlar', [{ name: t('h_reason'), header: [t('h_line'), 'ID', t('h_reason')], rows: rej.map(([no, id, k]) => [no, id, t(k)]) }]));
 }
 
 export function mount(el, rerender) {

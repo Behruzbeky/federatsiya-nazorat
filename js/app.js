@@ -39,10 +39,10 @@ function wireLogin() {
   });
 }
 
-function enter(role) {
+function enter(role, restored = false) {
   S.role = role; resetCache();
   try { sessionStorage.setItem('fn.role', role.id); } catch (e) { /* ignore */ }
-  log('login', 'Tizimga kirish', role.id);
+  if (!restored) log('login', 'Tizimga kirish', role.id); // reopening the tab keeps the session: not a new sign-in
   $('#login').hidden = true; $('#app').hidden = false; document.body.classList.add('in-app');
   if (!location.hash) location.hash = '#/dashboard';
   route();
@@ -193,7 +193,7 @@ document.addEventListener('fn-storage', () => toast(t('storageFull'), 'bad'));
 if (document.fonts) document.fonts.ready.then(() => syncSegments());
 let saved = null;
 try { saved = sessionStorage.getItem('fn.role'); } catch (e) { /* ignore */ }
-if (saved && ROLES.find((r) => r.id === saved)) enter(ROLES.find((r) => r.id === saved));
+if (saved && ROLES.find((r) => r.id === saved)) enter(ROLES.find((r) => r.id === saved), true);
 else $('#login').hidden = false;
 // warm the dashboard module while the user is on the login screen
 setTimeout(() => load('dashboard'), 300);

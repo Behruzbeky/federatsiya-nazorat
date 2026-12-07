@@ -1,5 +1,5 @@
 import { isClosed, districtSplit, voidAllocation, allocations as saved, allocationsFor, addAllocation, addObligation } from '../local-records.js';
-import { t, mon } from '../i18n.js';
+import { t, mon, monFull } from '../i18n.js';
 import { esc, num, icon, card, table, donut, short, date, toast, segmented } from '../ui.js';
 import { S, can, log, bank, resetCache, societies, orgName, scopeType, scopeId } from '../store.js';
 import { nthWorkday, distribute, RULES, AGG, MONTHS, TODAY, refreshDeadline } from '../data.js';
@@ -48,7 +48,7 @@ export function render() {
 
   const last = MONTHS - 1;
   const rows = societies().map((s) => ({ s, base: Math.round(AGG[s.id].received[last]) })).map((r) => ({ ...r, d: districtSplit(r.base,[r.s.id],last) }));
-  const tbl = card(`${t('distShare')} · ${mon(last)}`, table(rows, [
+  const tbl = card(t('distShare', { m: monFull(last) }), table(rows, [
     { label: t('society'), render: (r) => `<b>${esc(r.s.name)}</b><br><small>${esc(orgName(r.s.region))}</small>` },
     { label: t('received'), cls: 'r', render: (r) => num(r.base) },
     ...['region', 'center', 'society', 'groups'].map((k, i) => ({ label: `${t('to_' + k).split(' ')[0]} ${['20%', '10%', '≤60%', '≥10%'][i]}`, cls: 'r', render: (r) => num(r.d[i].sum) })),

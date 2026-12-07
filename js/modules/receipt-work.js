@@ -1,7 +1,7 @@
 import { t } from '../i18n.js';
 import { drawer, closeDrawer, esc, num, toast } from '../ui.js';
 import { bank, members, societies, S, log, resetCache, can, scopeType, scopeId, regionName } from '../store.js';
-import { AGG, OBLIGATIONS, MEMBERS, REGIONS, byId } from '../data.js';
+import { AGG, OBLIGATIONS, MEMBERS, REGIONS, byId, memberDebt } from '../data.js';
 import { allocations, isClosed, autoAllocate } from '../local-records.js';
 import { opt } from './_common.js';
 
@@ -45,10 +45,12 @@ function payroll(r, rerender) {
     const amount=Number(f.amount);
     if (!m || !f.consent.trim() || amount<=0 || amount>balance(r) || f.from.slice(0,7)>f.period || (f.to && (f.to<f.from || f.to.slice(0,7)<f.period)) || lines.some(l=>l.member===m.id && l.period===f.period)) {toast(t('invalidRow'),'bad');return;}
     const entry={member:m.id,card:m.cardNo,name:m.name,amount,period:f.period,consent:f.consent.trim(),from:f.from,to:f.to};
+    const owed=memberDebt(m), extra=Math.round((amount-owed)*100)/100;
     (r.payroll ||= []).push(entry);
     m.payrollCredit=Math.round(((m.payrollCredit||0)+amount)*100)/100;
     log('register',t('payroll'),r.id,m.cardNo+' · '+amount+' · '+entry.consent);
     resetCache();rerender();payroll(r,rerender);
+    if(extra>0) toast(t('advanceKept',{n:num(extra)}),'warn'); // more than owed: kept as the member's advance, not lost
   };
 }
 

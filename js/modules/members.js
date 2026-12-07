@@ -3,7 +3,7 @@ import { isClosed } from '../local-records.js';
 import { t, mon } from '../i18n.js';
 import { table, pill, esc, money, date, num, short, icon, drawer, closeDrawer, toast, kpi, pct } from '../ui.js';
 import { members, S, orgName, regionName, scopeType, groups, log, resetCache, can } from '../store.js';
-import { nextCardNumber, AGG, MEMBERS, TODAY, REGIONS, memberDebt, memberRate, TARIFFS, byId, MONTHS, YEAR } from '../data.js';
+import { nextCardNumber, AGG, MEMBERS, TODAY, REGIONS, memberDebt, memberAdvance, memberRate, TARIFFS, byId, MONTHS, YEAR } from '../data.js';
 import { F, wire, opt, drillBar } from './_common.js';
 import { downloadXLSX, printReport } from '../export.js';
 
@@ -35,7 +35,7 @@ export function render() {
     { label: t('status'), render: (m) => pill(ST[m.status]) },
     { label: t('benefit'), render: (m) => (m.benefit ? `<span class="pill info">${esc(t(m.benefit))}</span>` : '<span class="muted">—</span>') },
     { label: t('paid'), cls: 'r', render: (m) => `${m.paid}/${m.due} <small>${t('months')}</small>` },
-    { label: t('debtM'), cls: 'r', render: (m) => { const d = memberDebt(m); return d > 0 ? `<b style="color:#ff7b83">${num(d)}</b>` : '<span class="muted">0</span>'; } },
+    { label: t('debtM'), cls: 'r', render: (m) => { const d = memberDebt(m), adv = memberAdvance(m); return d > 0 ? `<b style="color:#ff7b83">${num(d)}</b>` : adv > 0 ? `<b style="color:var(--ok)" title="${esc(t('advance'))}">+${num(adv)}</b><br><small>${t('advance')}</small>` : '<span class="muted">0</span>'; } },
   ];
   return `<div class="page-h"><div><h1>${t('members')}</h1></div>
     <div class="card-a"><button class="btn" id="mExport">${icon('download', 15)} Excel</button>${can('edit') ? `<button class="btn primary" id="mAdd">${icon('plus', 15)} ${t('add')}</button>` : ''}</div></div>
@@ -62,7 +62,7 @@ function open(m, rerender) {
     <dl class="kv"><dt>${t('cardNo')}</dt><dd class="mono">${esc(m.cardNo)}</dd><dt>${t('doc')}</dt><dd>${esc(m.doc)}</dd><dt>${t('joined')}</dt><dd>${date(m.joined)} · ${t('order')} ${esc(m.order)}</dd>
       <dt>${t('region')}</dt><dd>${esc(regionName(m.region))}</dd><dt>${t('society')}</dt><dd>${esc(byId[m.society].name)}</dd><dt>${t('group')}</dt><dd>${esc(orgName(m.group))}</dd>
       <dt>${t('employer')}</dt><dd>${esc(m.employer || '—')}</dd><dt>${t('workAddress')}</dt><dd>${esc(m.workAddress || '—')}</dd><dt>${t('address')}</dt><dd>${esc(m.address || '—')}</dd><dt>${t('phone')}</dt><dd>${esc(m.phone)}</dd><dt>${t('email')}</dt><dd>${esc(m.email || '—')}</dd><dt>${t('tariff')}</dt><dd>${money(memberRate(m))} / ${t('months')} · ${esc(T.decision)}</dd>
-      <dt>${t('debtM')}</dt><dd style="color:${memberDebt(m) ? '#ff7b83' : 'var(--ok)'}">${money(memberDebt(m))}</dd></dl>
+      <dt>${t('debtM')}</dt><dd style="color:${memberDebt(m) ? '#ff7b83' : 'var(--ok)'}">${money(memberDebt(m))}</dd>${memberAdvance(m) ? `<dt>${t('advance')}</dt><dd style="color:var(--ok)">${money(memberAdvance(m))}</dd>` : ''}</dl>
     <h4 style="margin:6px 0 10px">${t('fees')} · ${YEAR}</h4>
     <div style="display:grid;grid-template-columns:repeat(5,1fr);gap:6px;margin-bottom:18px">${months.map((mm) => `<div style="padding:8px 4px;text-align:center;border-radius:10px;font-size:11.5px;font-weight:600;border:1px solid ${paidSet.has(mm) ? 'rgba(52,211,153,.3)' : 'rgba(239,59,69,.35)'};background:${paidSet.has(mm) ? 'rgba(52,211,153,.08)' : 'rgba(239,59,69,.08)'}">${mon(mm)}<br><small>${paidSet.has(mm) ? '✓' : short(memberRate(m))}</small></div>`).join('')}</div>
     <h4 style="margin:6px 0 10px">${t('history')}</h4>
@@ -92,8 +92,8 @@ export function mount(el, rerender) {
   el.querySelectorAll('#members tbody tr[data-row]').forEach((tr) => tr.classList.add('click'));
   el.addEventListener('click', (e) => { const tr = e.target.closest('#members tr[data-row]'); if (tr) open(filtered[+tr.dataset.row], rerender); });
   el.querySelector('#mExport').addEventListener('click', () => downloadXLSX('azolar-reyestri', [{ name: t('members'),
-    header: [t('cardNo'), t('name'), t('h_doc'), t('region'), t('society'), t('group'), t('joined'), t('status'), t('benefit'), t('h_paidM'), t('h_debt')],
-    rows: filtered.map((m) => [m.cardNo, m.name, m.doc, regionName(m.region), byId[m.society].name, byId[m.group].n, date(m.joined), t(ST[m.status]), m.benefit ? t(m.benefit) : '', `${m.paid}/${m.due}`, memberDebt(m)]) }]));
+    header: [t('cardNo'), t('name'), t('h_doc'), t('region'), t('society'), t('group'), t('joined'), t('status'), t('benefit'), t('h_paidM'), t('h_debt'), t('advance')],
+    rows: filtered.map((m) => [m.cardNo, m.name, m.doc, regionName(m.region), byId[m.society].name, byId[m.group].n, date(m.joined), t(ST[m.status]), m.benefit ? t(m.benefit) : '', `${m.paid}/${m.due}`, memberDebt(m), memberAdvance(m)]) }]));
   const add = el.querySelector('#mAdd');
   if (add) add.onclick = () => {
     const choices = groups();
