@@ -22,6 +22,8 @@ const rowKey = (name, row) => name === 'bank' && row.dupOf ? row.id + ':duplicat
 const baseline = Object.fromEntries(Object.entries(tables).map(([name, rows]) =>
   [name, new Map(rows.map(row => [rowKey(name,row), JSON.stringify(row)]))]));
 const key = 'federatsiya.presentation.v1';
+/** Forget everything saved in this browser; the next load starts from the sample data. */
+export function resetDemo() { try { localStorage.removeItem(key); localStorage.removeItem(key + '.broken'); } catch (e) { /* storage blocked */ } }
 const events = [];
 const revive = (_, value) => typeof value === 'string' && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(value) ? new Date(value) : value;
 /** What went wrong with the saved browser copy, if anything: 'corrupt' (unreadable, set aside) or 'full' (not saved). */

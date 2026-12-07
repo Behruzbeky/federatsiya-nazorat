@@ -1,7 +1,7 @@
 // Boot, login (role + 2FA), shell, hash router, global search and event delegation.
 import { t, setLang, getLang } from './i18n.js';
 import { icon, esc, segmented, syncSegments, closeDrawer, themeBtn, toast } from './ui.js';
-import { storageProblem } from './local-records.js';
+import { storageProblem, resetDemo } from './local-records.js';
 import { S, ROLES, metrics, bank, members, societies, resetCache, log, orgName, regionName, can } from './store.js';
 
 const $ = (s) => document.querySelector(s);
@@ -147,6 +147,13 @@ function wire() {
     if (a) {
       if (a.dataset.action === 'logout') { e.preventDefault(); logout(); }
       if (a.dataset.action === 'closeDrawer') closeDrawer();
+      if (a.dataset.action === 'resetDemo') {
+        // two clicks, no browser dialog: the first arms the button for 4 seconds, the second resets and reloads
+        if (a.dataset.armed) { resetDemo(); try { sessionStorage.setItem('fn.reset', '1'); } catch (err) { /* ignore */ } location.reload(); return; }
+        const label = a.querySelector('span') || a; const was = label.textContent;
+        a.dataset.armed = '1'; a.classList.add('danger'); label.textContent = t('resetConfirm');
+        setTimeout(() => { delete a.dataset.armed; a.classList.remove('danger'); label.textContent = was; }, 4000);
+      }
       if (a.dataset.action === 'theme') {
         const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
         document.documentElement.dataset.theme = next;
@@ -180,6 +187,7 @@ function wire() {
 
 applyStatic(); wireLogin(); wire();
 if (storageProblem === 'corrupt') toast(t('storageCorrupt'), 'bad');
+try { if (sessionStorage.getItem('fn.reset')) { sessionStorage.removeItem('fn.reset'); toast(t('resetDone')); } } catch (e) { /* ignore */ }
 document.addEventListener('fn-storage', () => toast(t('storageFull'), 'bad'));
 // segment indicators are measured in px — re-measure once Poppins has loaded
 if (document.fonts) document.fonts.ready.then(() => syncSegments());

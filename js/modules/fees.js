@@ -32,7 +32,7 @@ export function render() {
     { label: t('charged'), cls: 'r', render: (r) => num(r.ch) },
     { label: t('received'), cls: 'r', render: (r) => num(r.rc) },
     { label: t('debtM'), cls: 'r', render: (r) => (r.debt ? `<b style="color:#ff7b83">${num(r.debt)}</b>` : '0') },
-    { label: t('k_collect'), render: (r) => `<div style="display:grid;grid-template-columns:110px 48px;gap:10px;align-items:center;display:inline-grid">${bar(r.rate, r.rate < 0.7 ? 'red' : r.rate > 0.9 ? 'ok' : '')}<b>${pct(r.rate, 0)}</b></div>${r.prate != null ? delta({ now: r.rate, prev: r.prate, pp: true }) : ''}` },
+    { label: t('k_collect'), render: (r) => `<div style="display:grid;grid-template-columns:var(--barw,110px) 44px;gap:8px;align-items:center;display:inline-grid">${bar(r.rate, r.rate < 0.7 ? 'red' : r.rate > 0.9 ? 'ok' : '')}<b>${pct(r.rate, 0)}</b></div>${r.prate != null ? delta({ now: r.rate, prev: r.prate, pp: true }) : ''}` },
   ];
   const T = TARIFFS;
   const tariffs = card(t('tariffsTitle'), `<div class="tbl-wrap"><table class="tbl"><thead><tr><th>${t('version')}</th><th>${t('period')}</th><th class="r">${t('monthlyFee')}</th><th class="r">${t('entryFee')}</th><th>${t('decision')}</th></tr></thead>
@@ -47,7 +47,7 @@ export function render() {
       ${kpi({ label: t('debtM'), value: `${short(tot.debt)} <small>${t('sum')}</small>`, sub: `${num(rows.filter((r) => r.debt > 0).length)} ${t('society').toLowerCase()}`, ic: 'alert', tone: 'bad', d: hasPrev ? { now: tot.debt, prev: tot.pdebt, good: 'down' } : null, drill: `members?debt=1&region=${f.region}` })}
       ${kpi({ label: t('k_collect'), value: pct(tot.rc / (tot.ch || 1)), sub: `${t('ytd')}: ${pct(m.collect)}`, ic: 'up', spark: m.received, d: hasPrev && tot.pch ? { now: tot.rc / (tot.ch || 1), prev: tot.prc / tot.pch, pp: true } : null })}
     </div>
-    <div class="grid g-main"><section class="card"><header class="card-h"><h3>${t('k_collect')}</h3><div class="card-a" style="overflow-x:auto;max-width:100%">${segmented('feesM', months, f.m)}</div></header>
+    <div class="grid g-main bank-grid"><section class="card"><header class="card-h"><h3>${t('k_collect')}</h3><div class="card-a" style="overflow-x:auto;max-width:100%">${segmented('feesM', months, f.m)}</div></header>
       ${scopeType() === 'republic' ? `<div class="toolbar"><select class="inp" data-f="region">${opt('', `${t('region')}: ${t('all')}`, f.region)}${REGIONS.map((r) => opt(r.id, regionName(r.id), f.region)).join('')}</select></div>` : ''}
       ${table(rows, cols, { page: S.pages.fees || 0, id: 'fees', size: 15, rowDrill: (r) => [`bank?st=matched&soc=${r.s.id}&m=${f.m === 'ytd' ? '' : f.m}`, `${r.s.name} · ${f.m === 'ytd' ? t('ytd') : mon(+f.m)}`] })}</section>${tariffs}</div>`;
 }

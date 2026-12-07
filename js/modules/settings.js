@@ -30,5 +30,6 @@ export function render() {
     <div class="note">${icon('audit', 16)}<span>${t('leastPriv')} ${t('sod')}.</span></div>`);
   const cal = card(`${t('calendar')} · ${mon(MONTHS - 1)} ${YEAR}`, calendar(MONTHS - 1));
   return `<div class="page-h"><div><h1>${t('settings')}</h1></div></div>
-    <div class="grid g2" style="margin-bottom:14px">${rules}${roles}</div><div class="grid g2">${tariffs}${cal}</div>`;
+    <div class="grid g2" style="margin-bottom:14px">${rules}${roles}</div><div class="grid g2">${tariffs}${cal}</div>
+    ${card(t('resetDemo'), `<p class="muted small">${esc(t('resetNote'))}</p><button class="btn" type="button" data-action="resetDemo"><span>${esc(t('resetDemo'))}</span></button>`, { cls: "reset-card" })}`;
 }

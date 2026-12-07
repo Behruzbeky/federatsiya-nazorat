@@ -255,5 +255,36 @@ body.in-app .glow { opacity: calc(.14 * var(--glow-op)); }
   .page-h h1 { font-size: 23px; } .kv { grid-template-columns: 110px 1fr; } .top #langTop { display: none; }
 }
 @media (max-width: 520px) { .g4 { grid-template-columns: 1fr 1fr; gap: 10px; } .kpi-value { font-size: 21px; } .spark { display: none; } .roles { grid-template-columns: 1fr; } .card { padding: 14px; } }
+/* ---- tables that fit: laptops (1280-1500 px) wrap headers and text instead of scrolling; phones show each row as a card ---- */
+@media (max-width: 1500px) {
+  .tbl th { white-space: normal; min-width: 64px; vertical-align: bottom; }
+  .tbl th, .tbl td { padding: 9px 8px; }
+  .tbl { font-size: 12.4px; }
+  .tbl td { white-space: normal; }
+  .tbl td.r, .tbl td .mono { white-space: nowrap; }
+  .tbl td .pill { white-space: normal; border-radius: 10px; line-height: 1.25; }
+  .tbl td .btn { white-space: normal; line-height: 1.2; text-align: center; max-width: 170px; height: auto; min-height: 30px; padding-top: 6px; padding-bottom: 6px; }
+  .tbl .wrap { min-width: 150px; }
+  .tbl { --barw: 70px; }
+  .bank-grid { grid-template-columns: minmax(0, 1fr); } /* bank and fees: the table gets the full width, the side panel goes below */
+}
+@media (max-width: 720px) {
+  .tbl-wrap:has(> .tbl.cards) { overflow: visible; border: 0; background: none; border-radius: 0; }
+  .tbl.cards thead { display: none; }
+  .tbl.cards, .tbl.cards tbody, .tbl.cards tr, .tbl.cards td { display: block; width: 100%; }
+  .tbl.cards tr { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; margin-bottom: 10px; padding: 4px 12px; }
+  .tbl.cards td { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; padding: 7px 0; border-bottom: 1px dashed var(--line); text-align: right; white-space: normal; min-width: 0; }
+  .tbl.cards td:last-child { border-bottom: 0; }
+  .tbl.cards td::before { content: attr(data-label); flex: 0 0 38%; text-align: left; color: var(--mute); font-size: 11.5px; font-weight: 600; }
+  .tbl.cards td[data-label=""]::before { content: none; }
+  .tbl.cards td[data-label=""] { justify-content: flex-end; }
+  .tbl.cards td .cv { min-width: 0; overflow-wrap: anywhere; }
+  .tbl.cards td.empty { display: block; text-align: center; }
+  .tbl.cards td.empty::before { content: none; }
+  .tbl.cards .wrap { min-width: 0; }
+  .seg { max-width: 100%; overflow-x: auto; scrollbar-width: none; }
+  .seg::-webkit-scrollbar { display: none; }
+}
 @media print { .bg, .rail, .top, .toolbar, .pager, .btn { display: none !important; } body { background: #fff; color: #000; } .card { border: 1px solid #ccc; box-shadow: none; background: #fff; } .tbl th { background: #eee; color: #000; } }
 .demo-tag { color: var(--warn); font-weight: 800; letter-spacing: .04em; }
+.reset-card { margin-top: 14px; }

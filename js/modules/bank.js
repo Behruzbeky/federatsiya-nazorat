@@ -38,7 +38,7 @@ export function render() {
       ${kpi({ label: t('unclear'), value: num(cnt('unclear')), sub: `${short(sum('unclear'))} ${t('sum')}`, ic: 'alert', tone: 'warn', drill: `bank?st=unclear&${keep}` })}
       ${kpi({ label: t('duplicate'), value: num(cnt('duplicate')), sub: `${short(sum('duplicate'))} ${t('sum')}`, ic: 'x', tone: 'bad', drill: `bank?st=duplicate&${keep}` })}
     </div>
-    <div class="grid g-main">
+    <div class="grid g-main bank-grid">
       <section class="card"><div class="toolbar">${segmented('bankSt', [['all', t('all')], ['matched', t('matched')], ['unclear', t('unclear')], ['duplicate', t('duplicate')]], f.st)}
         <select class="inp" data-f="m">${opt('', `${t('period')}: ${t('ytd')}`, f.m)}${Array.from({ length: MONTHS }, (_, i) => opt(i, `${mon(i)} 2026`, f.m)).join('')}</select>
         ${scopeType() === 'republic' ? `<select class="inp" data-f="region">${opt('', `${t('region')}: ${t('all')}`, f.region)}${REGIONS.map((r) => opt(r.id, regionName(r.id), f.region)).join('')}</select>` : ''}
@@ -48,7 +48,7 @@ export function render() {
         <div class="sumline"><span>${t('count')}: <b>${num(rows.length)}</b></span><span>${t('total')}: <b>${num(total)} ${t('sum')}</b></span></div></section>
       <section class="card"><header class="card-h"><h3>${t('uploadStatement')}</h3></header>
         ${can('edit') ? `<button class="drop" id="drop" type="button">${icon('upload', 22)}<span>${esc(t('dropHint'))}</span></button><input type="file" accept=".csv,text/csv" id="csv" hidden>
-        <button class="btn sm" id="sample" style="margin-top:10px">${icon('file', 14)} Namuna CSV</button>` : `<div class="note">${icon('lock', 16)}<span>${t('readOnly')}</span></div>`}
+        <button class="btn sm" id="sample" style="margin-top:10px">${icon('file', 14)} ${t('sampleCsv')}</button>` : `<div class="note">${icon('lock', 16)}<span>${t('readOnly')}</span></div>`}
         <div class="note">${icon('audit', 16)}<span>${esc(t('bankDedup', { u: t('unclear') }))}</span></div>
         <div class="note warn">${icon('clock', 16)}<span>${esc(t('bankApi'))}</span></div>
       </section></div>`;
