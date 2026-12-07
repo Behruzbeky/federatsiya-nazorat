@@ -1,6 +1,19 @@
 import { nextCardNumber, distribute, MEMBERS, BANK, AGG, OBLIGATIONS, AUDIT, nthWorkday, workdaysBetween, TODAY, iso } from './data.js';
 
 export const allocations = [];
+// ref -> its allocations (incl. voided). Built on first use, kept in step by addAllocation; replaces full scans per receipt.
+let refIndex = null;
+export const allocationsFor = (ref) => {
+  if (!refIndex) { refIndex = new Map(); for (const a of allocations) (refIndex.get(a.ref) || refIndex.set(a.ref, []).get(a.ref)).push(a); }
+  return refIndex.get(ref) || [];
+};
+// During a bulk import new rows are collected and prepended once (unshift per row is O(n) each, O(n^2) per file).
+let pending = null;
+export function prepend(arr, items) { if (!items.length) return; const all = items.reverse().concat(arr); arr.length = 0; for (const x of all) arr.push(x); }
+export const addFront = (arr, x) => { if (pending) (pending.get(arr) || pending.set(arr, []).get(arr)).push(x); else arr.unshift(x); };
+export function bulk(fn) { pending = new Map(); try { return fn(); } finally { const p = pending; pending = null; for (const [arr, items] of p) prepend(arr, items); } }
+export function addAllocation(a) { if (refIndex) (refIndex.get(a.ref) || refIndex.set(a.ref, []).get(a.ref)).push(a); addFront(allocations, a); }
+export const addObligation = (o) => addFront(OBLIGATIONS, o);
 export const closings = [];
 export const isClosed = (society, month) => closings.some(c => c.society === society && c.month === month && !c.reopened);
 export const districtContacts = [];
@@ -82,19 +95,20 @@ export const DUES_RE = /badal|a[ʼ'`’]?zolik|бадал|аъзолик|взн�
  */
 export function autoAllocate(r, user) {
   if (!r || r.status !== 'matched' || r.kind !== 'memberDues' || !r.region) return null;
-  if (allocations.some(a => a.ref === r.id && !a.voided)) return null;
+  const prior = allocationsFor(r.id);
+  if (prior.some(a => !a.voided)) return null;
   const direct = !r.society, rule = direct ? 'R-5.10' : 'R-5.9';
   if (!direct && isClosed(r.society, r.month)) return null;
   const rows = distribute(r.amount, rule).rows;
   if (!rows.length) return null;
-  const n = allocations.filter(a => a.ref === r.id).length;
+  const n = prior.length;
   const id = n ? r.id + '-v' + (n + 1) : r.id;
   const a = { id, auto: true, basis: AUTO_BASIS[rule], effective: iso(r.date), ref: r.id, society: r.society, region: r.region,
     month: r.month, amount: r.amount, rule, rows, at: new Date(), user };
-  allocations.unshift(a);
+  addAllocation(a);
   const dueDate = nthWorkday(r.month, direct ? 3 : 5);
   for (const p of rows.filter(p => p.sum > 0 && (direct ? p.to === 'center' : p.to === 'region' || p.to === 'center'))) {
-    OBLIGATIONS.unshift({ allocationId: id, id: id + '-' + p.to, from: direct ? r.region : r.society, to: p.to === 'center' ? 'CENTER' : r.region,
+    addObligation({ allocationId: id, id: id + '-' + p.to, from: direct ? r.region : r.society, to: p.to === 'center' ? 'CENTER' : r.region,
       kind: direct ? 'region' : 'society', month: r.month, rule, amount: p.sum, pct: p.pct, base: r.amount, dueDate, paid: 0,
       overdueDays: workdaysBetween(dueDate, TODAY), status: dueDate < TODAY ? 'overdue' : 'pending' });
   }

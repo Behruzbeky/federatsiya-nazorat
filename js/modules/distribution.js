@@ -1,10 +1,11 @@
-import { isClosed, districtSplit, voidAllocation, allocations as saved } from '../local-records.js';
+import { isClosed, districtSplit, voidAllocation, allocations as saved, allocationsFor, addAllocation } from '../local-records.js';
 import { t, mon } from '../i18n.js';
 import { esc, num, icon, card, table, donut, short, date, toast, segmented } from '../ui.js';
 import { S, can, log, bank, resetCache, societies, orgName, scopeType, scopeId } from '../store.js';
 import { OBLIGATIONS, workdaysBetween, nthWorkday, distribute, RULES, AGG, MONTHS, TODAY } from '../data.js';
 import { F, wire, opt } from './_common.js';
 
+const HISTORY_MAX = 50; // newest first; the full list is in the transfers CSV export
 const SRC = [['R-5.9', 's_society'], ['R-5.10', 's_regionDirect'], ['R-OTH', 's_regionOther'], ['R-NO', 's_regionFromSocieties'], ['R-SEP', 's_restricted']];
 const COLORS = { region: '#2f8cff', center: '#e11d2a', society: '#1597e5', groups: '#c99a3e' };
 
@@ -53,9 +54,11 @@ export function render() {
     { label: '∑', cls: 'r', render: (r) => (r.d.reduce((a, b) => a + b.sum, 0) === r.base ? '<span style="color:var(--ok)">✓</span>' : '✗') },
   ], { page: S.pages.dist || 0, id: 'dist', size: 12, rowDrill: (r) => [`bank?st=matched&soc=${r.s.id}&m=${last}`, `${r.s.name} · ${mon(last)}`] }));
 
+  const mine = new Set(societies().map(soc => soc.id));
+  const history = saved.filter(a => mine.has(a.society) || (!a.society && (scopeType() === 'republic' || scopeId() === a.region)));
   return `<div class="page-h"><div><h1>${t('distribution')}</h1><p>${t('rounding')}</p></div></div>
     <div class="grid g-main" style="margin-bottom:14px">${calc}${examples}</div>${tbl}
-    ${saved.length ? card(t('history'), `<ul class="timeline">${saved.filter(a => societies().some(soc => soc.id === a.society) || (!a.society && (scopeType() === 'republic' || scopeId() === a.region))).map((s) => `<li>${esc(s.ref)} — ${num(s.amount)} ${t('sum')} · ${s.rule}${s.auto ? ' · ' + esc(t('auto')) : ''}<span>${date(s.at)} · ${esc(s.user)} · ${esc(s.basis||'—')} · ${esc(s.effective||'—')} · ${s.rows.find(p=>p.to==='groups')?.pct ?? '—'}% ${s.voided?esc(t('voided')):''}</span><a href="#/transfers?st=all&q=${encodeURIComponent(s.ref)}">${t("transfers")}</a></li>`).join('')}</ul>`, { cls: '' }) : ''}`;
+    ${history.length ? card(t('history'), `<ul class="timeline">${history.slice(0, HISTORY_MAX).map((s) => `<li>${esc(s.ref)} — ${num(s.amount)} ${t('sum')} · ${s.rule}${s.auto ? ' · ' + esc(t('auto')) : ''}<span>${date(s.at)} · ${esc(s.user)} · ${esc(s.basis||'—')} · ${esc(s.effective||'—')} · ${s.rows.find(p=>p.to==='groups')?.pct ?? '—'}% ${s.voided?esc(t('voided')):''}</span><a href="#/transfers?st=all&q=${encodeURIComponent(s.ref)}">${t("transfers")}</a></li>`).join('')}</ul>${history.length > HISTORY_MAX ? `<p class="muted small">${HISTORY_MAX} / ${history.length}</p>` : ''}`, { cls: '' }) : ''}`;
 }
 
 export function mount(el, rerender) {
@@ -72,12 +75,12 @@ export function mount(el, rerender) {
     const basis=el.querySelector('#rateBasis'),dateField=el.querySelector('#rateDate');
     if(!basis?.reportValidity()||!dateField?.reportValidity()||!basis.value.trim())return;
     if(new Date(dateField.value+'T00:00:00')>receipt.date){toast(t('validFrom'),'bad');return;}
-    const priorCount=saved.filter(a=>a.ref===receipt.id).length;
+    const priorCount=allocationsFor(receipt.id).length;
     const allocationId=priorCount?receipt.id+'-v'+(priorCount+1):receipt.id;
     const split = distribute(receipt.amount, f.rule, Number(f.groupRate ?? 10)).rows;
     if (!split.length) return;
     if (current && !voidAllocation(current, basis.value.trim())) { toast(t('resplitPaid'), 'bad'); return; }
-    saved.unshift({ id: allocationId, basis:basis.value.trim(), effective:dateField.value, ref: receipt.id, society:receipt.society, month:receipt.month, amount:receipt.amount, rule:f.rule, rows:split, at:new Date(), user:S.role.user });
+    addAllocation({ id: allocationId, basis:basis.value.trim(), effective:dateField.value, ref: receipt.id, society:receipt.society, month:receipt.month, amount:receipt.amount, rule:f.rule, rows:split, at:new Date(), user:S.role.user });
     const dueDate = nthWorkday(receipt.month, 5);
     for (const part of split.filter(p => ['region','center'].includes(p.to) && p.sum > 0)) {
       OBLIGATIONS.unshift({allocationId,id:allocationId+'-'+part.to, from:receipt.society, to:part.to === 'center' ? 'CENTER' : receipt.region,

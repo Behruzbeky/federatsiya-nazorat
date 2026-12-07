@@ -1,5 +1,5 @@
 import {receiptActions,mountReceiptActions} from './receipt-work.js';
-import {isClosed, autoAllocate, DUES_RE} from '../local-records.js';
+import {isClosed, autoAllocate, DUES_RE, bulk, addFront} from '../local-records.js';
 import { t, mon } from '../i18n.js';
 import { table, pill, esc, num, short, kpi, date, icon, drawer, closeDrawer, toast, segmented, downloadCSV } from '../ui.js';
 import { bank, S, can, log, resetCache, regionName, societies, scopeType, scopeId } from '../store.js';
@@ -72,7 +72,7 @@ function importCSV(text) {
   const delimiter = text.split(/\r?\n/, 1)[0].includes(';') ? ';' : ',';
   const lines = text.trimEnd().split(/\r?\n/);
   if (lines.length > 20001) { toast('CSV > 20 000', 'bad'); return; }
-  lines.slice(1).forEach((line) => {
+  bulk(() => lines.slice(1).forEach((line) => {
     const c = splitCSV(line, delimiter);
     if (!line.trim()) return;
     if (c.length < 3 || !c[0]) { bad++; return; }
@@ -92,14 +92,14 @@ function importCSV(text) {
     const row = { id, date: when, month: Math.min(MONTHS - 1, Math.max(0, when.getMonth())), amount: amount, payer, account: acc,
       society: soc?.id || '', region: soc?.region || '', importedBy: S.role.id, purpose, status: 'unclear' };
     n++;
-    known.add(id); BANK.unshift(row);
+    known.add(id); addFront(BANK, row);
     // a known society account + "badal" in the purpose = membership dues: confirm and split at once
     if (soc && DUES_RE.test(purpose)) {
       row.status = 'matched'; row.kind = 'memberDues'; row.autoMatched = true;
       AGG[soc.id].received[row.month] += row.amount;
       if (autoAllocate(row, S.role.user)) auto++;
     }
-  });
+  }));
   log('import', `Bank koʻchirmasi yuklandi: ${n} ta, takroriy ${d}, rad etilgan ${bad}, avtomatik taqsimlangan ${auto}`, 'CSV');
   resetCache(); toast(t('importedN', { n, d }) + (auto ? ' · ' + t('autoSplitN', { n: auto }) : ''));
 }

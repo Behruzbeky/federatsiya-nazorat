@@ -22,6 +22,8 @@ export function render() {
   build();
   const f = F('groups', { nodoc: '' });
   const shown = f.nodoc ? rows.filter((r) => r.docs < 1) : rows;
+  const mine = new Set(societies().map((x) => x.id));
+  const groupAllocs = allocations.filter((a) => !a.voided && mine.has(a.society));
   const tot = rows.reduce((o, r) => ({ a: o.a + r.alloc, s: o.s + r.spent, b: o.b + r.bal }), { a: 0, s: 0, b: 0 });
   const ex = expenses(); const noDoc = ex.filter((e) => !e.doc);
   const cols = [
@@ -42,7 +44,7 @@ export function render() {
       ${kpi({ label: t('balance'), value: `${short(tot.b)} <small>${t('sum')}</small>`, sub: t('ytd'), ic: 'bank', tone: 'ok' })}
       ${kpi({ label: t('noDoc'), value: num(noDoc.length), sub: `${short(noDoc.reduce((s, e) => s + e.amount, 0))} ${t('sum')}`, ic: 'file', tone: 'bad', drill: 'groups?nodoc=1' })}
     </div>
-    ${allocations.some(a => societies().some(s => s.id === a.society)) ? `<section class="card"><h3>${t('distribution')} · ${t('to_groups')}</h3><div class="tbl-wrap"><table class="tbl"><thead><tr><th>TXN</th><th>${t('society')}</th><th>%</th><th>${t('allocated')}</th></tr></thead><tbody>${allocations.filter(a => !a.voided && societies().some(s => s.id === a.society)).map(a => { const part=a.rows.find(r=>r.to==='groups'); return `<tr><td>${esc(a.ref)}</td><td>${esc(orgName(a.society))}</td><td>${esc(String(part.pct))}%</td><td>${num(part.sum)}</td></tr>`; }).join('')}</tbody></table></div></section>` : ''}
+    ${groupAllocs.length ? `<section class="card"><h3>${t('distribution')} · ${t('to_groups')}</h3><div class="tbl-wrap"><table class="tbl"><thead><tr><th>TXN</th><th>${t('society')}</th><th>%</th><th>${t('allocated')}</th></tr></thead><tbody>${groupAllocs.slice(0, 50).map(a => { const part=a.rows.find(r=>r.to==='groups'); return `<tr><td>${esc(a.ref)}</td><td>${esc(orgName(a.society))}</td><td>${esc(String(part.pct))}%</td><td>${num(part.sum)}</td></tr>`; }).join('')}</tbody></table></div>${groupAllocs.length > 50 ? `<p class="muted small">50 / ${groupAllocs.length}</p>` : ''}</section>` : ''}
     ${drillBar('groups')}<section class="card">${table(shown, cols, { page: S.pages.groups || 0, id: 'groups', size: 20 })}</section>`;
 }
 
