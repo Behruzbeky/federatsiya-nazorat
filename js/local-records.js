@@ -1,4 +1,4 @@
-import { nextCardNumber, distribute, MEMBERS, BANK, AGG, OBLIGATIONS, AUDIT, nthWorkday, workdaysBetween, TODAY, iso } from './data.js';
+import { nextCardNumber, distribute, MEMBERS, BANK, AGG, OBLIGATIONS, AUDIT, nthWorkday, iso, refreshDeadline } from './data.js';
 
 export const allocations = [];
 // ref -> its allocations (incl. voided). Built on first use, kept in step by addAllocation; replaces full scans per receipt.
@@ -64,6 +64,7 @@ if (state) {
     // saved totals cover the months open when they were saved; months opened since keep the fresh values
     const fit = (saved, fresh) => fresh.map((v, i) => i < saved.length ? saved[i] : v);
     for (const [id, a] of Object.entries(state.agg || {})) AGG[id] = { charged: fit(a.charged, AGG[id].charged), received: fit(a.received, AGG[id].received) };
+    for (const o of OBLIGATIONS) refreshDeadline(o); // saved rows carry the overdue days of the day they were saved
     events.push(...(state.events || []));
     AUDIT.unshift(...events);
   } catch (e) {
@@ -110,9 +111,9 @@ export function autoAllocate(r, user) {
   addAllocation(a);
   const dueDate = nthWorkday(r.month, direct ? 3 : 5);
   for (const p of rows.filter(p => p.sum > 0 && (direct ? p.to === 'center' : p.to === 'region' || p.to === 'center'))) {
-    addObligation({ allocationId: id, id: id + '-' + p.to, from: direct ? r.region : r.society, to: p.to === 'center' ? 'CENTER' : r.region,
+    addObligation(refreshDeadline({ allocationId: id, id: id + '-' + p.to, from: direct ? r.region : r.society, to: p.to === 'center' ? 'CENTER' : r.region,
       kind: direct ? 'region' : 'society', month: r.month, rule, amount: p.sum, pct: p.pct, base: r.amount, dueDate, paid: 0,
-      overdueDays: workdaysBetween(dueDate, TODAY), status: dueDate < TODAY ? 'overdue' : 'pending' });
+      orderDate: null, status: 'pending' }));
   }
   return a;
 }

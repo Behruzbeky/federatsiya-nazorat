@@ -87,7 +87,7 @@ function importCSV(text) {
     if (!Number.isFinite(amount) || amount <= 0) { bad++; return; }
     const [dd, mm, yy] = dt.includes('.') ? dt.split('.') : [dt.slice(8, 10), dt.slice(5, 7), dt.slice(0, 4)];
     const when = new Date(+yy || YEAR, (+mm || 10) - 1, +dd || 1);
-    if (+yy !== YEAR || when.getMonth() !== +mm - 1 || when.getDate() !== +dd || +mm > MONTHS) { bad++; return; }
+    if (+yy !== YEAR || when.getMonth() !== +mm - 1 || when.getDate() !== +dd || +mm > MONTHS || when > TODAY) { bad++; return; } // no future-dated bank rows
     if(soc && isClosed(soc.id,when.getMonth())) { bad++; return; }
     const row = { id, date: when, month: Math.min(MONTHS - 1, Math.max(0, when.getMonth())), amount: amount, payer, account: acc,
       society: soc?.id || '', region: soc?.region || '', importedBy: S.role.id, purpose, status: 'unclear' };

@@ -192,6 +192,15 @@ for (const m of MEMBERS) {
 
 /* ---------- Transfer obligations ---------- */
 // For each society & month: 20% to region, 10% to center (due 5th working day of next month).
+/** Status and overdue days of an unsettled obligation as of TODAY (one rule for generated, saved and new rows). */
+export function refreshDeadline(o) {
+  if (['done', 'doneLate', 'voided'].includes(o.status)) return o;
+  const late = o.dueDate < TODAY;
+  o.overdueDays = late ? workdaysBetween(o.dueDate, TODAY) : 0;
+  o.status = o.paid > 0 ? 'partial' : late ? (o.orderDate ? 'unconfirmed' : 'overdue') : (o.orderDate ? 'ordered' : 'pending');
+  return o;
+}
+
 // For each region & month: 36% of direct collections to center (due 3rd working day).
 export const OBLIGATIONS = [];
 let oseq = 1;
