@@ -75,8 +75,8 @@ async function route() {
   const name = (location.hash.replace('#/', '') || 'dashboard').split('?')[0];
   S.page = navFor().includes(name) ? name : 'dashboard';
   const params = new URLSearchParams(location.hash.split('?')[1] || '');
-  const keys = {distribution:['ref','rule'], transfers:['st','q','soc','m'], bank:['soc','m','q','st'], members:['q'], contacts:['soc']}[S.page] || [];
-  const selected = Object.fromEntries(keys.filter(key => params.has(key)).map(key => [key,params.get(key)]));
+  // a link with filters (#/page?key=value) opens the page filtered exactly like clicking a number does
+  const selected = Object.fromEntries([...params].filter(([key]) => /^[a-zA-Z]{1,20}$/.test(key)).map(([key, v]) => [key, v.slice(0, 200)]));
   if (Object.keys(selected).length) { S.filters[S.page] = selected; S.pages[S.page]=0; }
   renderShell();
   const view = $('#view');

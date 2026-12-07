@@ -24,8 +24,8 @@ let list = [];
 export function render() {
   const f = F('alerts', { tab: 'open' });
   const all = build();
-  list = all.filter((x) => (f.tab === 'open' ? !closed.has(x.id) : closed.has(x.id))).slice(0, 60);
-  const bad = all.filter((x) => x.tone === 'bad' && !closed.has(x.id)).length;
+  list = all.filter((x) => (f.tab === 'open' ? !closed.has(x.id) : closed.has(x.id)));
+  const bad = all.filter((x) => x.ic === 'clock').length; // = rows of transfers?st=problem, which the number opens
   return `<div class="page-h"><div><h1>${t('alerts')}</h1><p>${t('escalation')}: ${t('e1')} → ${t('e2')} → ${t('e3')} → ${t('e4')}</p></div></div>
     <div class="grid g4" style="margin-bottom:14px">
       ${kpi({ label: t('open'), value: num(all.length - closed.size), sub: t('tasks'), ic: 'alerts', tone: 'warn', drill: 'alerts?tab=open' })}

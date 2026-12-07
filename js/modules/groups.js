@@ -58,7 +58,7 @@ export function render() {
       ${kpi({ label: t('allocated'), value: `${short(tot.a)} <small>${t('sum')}</small>`, sub: `${num(rows.length)} ${t('group').toLowerCase()}`, ic: 'groups' })}
       ${kpi({ label: t('spent'), value: `${short(tot.s)} <small>${t('sum')}</small>`, sub: pct(tot.s / (tot.a || 1)), ic: 'fees' })}
       ${kpi({ label: t('balance'), value: `${short(tot.b)} <small>${t('sum')}</small>`, sub: t('ytd'), ic: 'bank', tone: 'ok' })}
-      ${kpi({ label: t('noDoc'), value: num(noDoc.length), sub: `${short(noDoc.reduce((s, e) => s + e.amount, 0))} ${t('sum')}`, ic: 'file', tone: 'bad', drill: 'groups?nodoc=1' })}
+      ${kpi({ label: t('noDoc'), value: num(rows.filter((r) => r.docs < 1).length), sub: `${t('group')} · ${short(noDoc.reduce((s, e) => s + e.amount, 0))} ${t('sum')}`, ic: 'file', tone: 'bad', drill: 'groups?nodoc=1' })}
     </div>
     ${groupAllocs.length ? `<section class="card"><h3>${t('distribution')} · ${t('to_groups')}</h3><div class="tbl-wrap"><table class="tbl"><thead><tr><th>TXN</th><th>${t('society')}</th><th>%</th><th>${t('allocated')}</th></tr></thead><tbody>${groupAllocs.slice(0, 50).map(a => { const part=a.rows.find(r=>r.to==='groups'); return `<tr><td>${esc(a.ref)}</td><td>${esc(orgName(a.society))}</td><td>${esc(String(part.pct))}%</td><td>${num(part.sum)}</td></tr>`; }).join('')}</tbody></table></div>${groupAllocs.length > 50 ? `<p class="muted small">50 / ${groupAllocs.length}</p>` : ''}</section>` : ''}
     ${drillBar('groups')}<section class="card">${table(shown, cols, { page: S.pages.groups || 0, id: 'groups', size: 20 })}</section>`;
