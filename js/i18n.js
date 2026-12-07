@@ -197,6 +197,15 @@ Object.assign(D.en,{"rows_one": "row", "rows_few": "rows", "rows_many": "rows", 
 Object.assign(D.uz,{"periodClosedOk": "{o} · {m}: oy yopildi", "periodReopened": "{o} · {m}: oy qayta ochildi"});
 Object.assign(D.ru,{"periodClosedOk": "{o} · {m}: месяц закрыт", "periodReopened": "{o} · {m}: месяц открыт заново"});
 Object.assign(D.en,{"periodClosedOk": "{o} · {m}: month closed", "periodReopened": "{o} · {m}: month reopened"});
+Object.assign(D.uz,{"au_assign": "Tushum aʼzo/jamiyatga biriktirildi", "au_autosplit": "Ajratma avtomatik hisoblandi", "au_fix": "Tushum manbasi tuzatildi"});
+Object.assign(D.ru,{"au_assign": "Поступление привязано к обществу", "au_autosplit": "Отчисления рассчитаны автоматически", "au_fix": "Источник поступления исправлен"});
+Object.assign(D.en,{"au_assign": "Receipt assigned to a society", "au_autosplit": "Deductions calculated automatically", "au_fix": "Receipt source corrected"});
+Object.assign(D.uz,{"au_split": "Ajratma hisoblandi", "au_task": "Topshiriq yopildi"});
+Object.assign(D.ru,{"au_split": "Отчисления рассчитаны", "au_task": "Задача закрыта"});
+Object.assign(D.en,{"au_split": "Deductions calculated", "au_task": "Task closed"});
+Object.assign(D.uz,{"charterRules": "Ustav · Tartib"});
+Object.assign(D.ru,{"charterRules": "Устав · Порядок"});
+Object.assign(D.en,{"charterRules": "Charter · Procedure"});
 // demo reset
 Object.assign(D.uz,{"resetDemo": "Demo maʼlumotlarini tiklash", "resetConfirm": "Yana bosing — barcha oʻzgarishlar oʻchadi", "resetNote": "Ushbu brauzerda kiritilgan barcha oʻzgarishlar (koʻchirmalar, taqsimotlar, yopilgan oylar, jurnal) oʻchiriladi va namunaviy maʼlumotlar qayta yuklanadi.", "resetDone": "Demo maʼlumotlari tiklandi"});
 Object.assign(D.ru,{"resetDemo": "Сбросить демо-данные", "resetConfirm": "Нажмите ещё раз — все изменения удалятся", "resetNote": "Все изменения, сделанные в этом браузере (выписки, распределения, закрытые месяцы, журнал), удаляются, и демо-данные загружаются заново.", "resetDone": "Демо-данные восстановлены"});

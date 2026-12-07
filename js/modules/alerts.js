@@ -1,7 +1,7 @@
 import { t, mon } from '../i18n.js';
 import { esc, num, icon, date, segmented, drawer, closeDrawer, toast, kpi, drillAttr } from '../ui.js';
 import { obligations, bank, registers, S, orgName, log, canCloseTask } from '../store.js';
-import { AUDIT, TODAY, MONTHS, nthWorkday, byId, YEAR } from '../data.js';
+import { AUDIT, TODAY, MONTHS, nthWorkday, byId, YEAR, isProblem } from '../data.js';
 import { F, wire } from './_common.js';
 
 const closed = new Map(AUDIT.filter(e => e.kind === "task" && e.text === "Topshiriq yopildi").map(e => [e.obj, {measures:e.basis, at:e.at, by:e.user}])); // task id -> { measures, at, by }
@@ -9,7 +9,7 @@ function level(days) { return days >= 10 ? ['e4', 'bad'] : days > 0 ? ['e3', 'ba
 
 function build() {
   const out = [];
-  obligations().filter((o) => ['overdue', 'partial', 'unconfirmed'].includes(o.status)).forEach((o) => {
+  obligations().filter(isProblem).forEach((o) => {
     const [e, tone] = level(o.overdueDays);
     out.push({ id: o.id, tone, ic: 'clock', title: `${t('a_overdue')}: ${orgName(o.from)} → ${orgName(o.to)}`, text: `${mon(o.month)} · ${o.pct}% · ${t('left')} ${num(o.amount - o.paid)} ${t('sum')} · ${o.overdueDays} ${t('days')}`, who: t(e), due: o.dueDate, go: `transfers?st=all&q=${o.id}` });
   });

@@ -1,7 +1,7 @@
 import { t, mon, monFull } from '../i18n.js';
 import { table, pill, esc, icon, date, downloadCSV, pct, toast } from '../ui.js';
 import { registers, members, metrics, reconciliationRows, obligations, societies, groups, S, orgName, regionName, societyDebt } from '../store.js';
-import { AGG, MONTHS, memberDebt, byId, TODAY, YEAR } from '../data.js';
+import { AGG, MONTHS, memberDebt, byId, TODAY, YEAR, isProblem } from '../data.js';
 import { downloadXLSX, printReport } from '../export.js';
 import { F, wire, opt } from './_common.js';
 
@@ -22,7 +22,7 @@ function councilSheets() {
     const o = obs.filter((x) => x.from === s.id); const toReg = o.filter((x) => !fed(x)); const toFed = o.filter(fed);
     return { s, n: ms.filter((m) => m.society === s.id && m.status === 'active').length, ch, rc, debt: societyDebt(s.id),
       reg: sumOf(toReg, (x) => x.amount), regPaid: sumOf(toReg, (x) => x.paid), fed: sumOf(toFed, (x) => x.amount), fedPaid: sumOf(toFed, (x) => x.paid),
-      late: o.filter((x) => ['overdue', 'partial', 'unconfirmed'].includes(x.status)).length };
+      late: o.filter(isProblem).length };
   };
   const sr = socs.map(socRow);
   const regionIds = [...new Set(socs.map((s) => s.region))];
@@ -32,7 +32,7 @@ function councilSheets() {
     return [regionName(rid), xs.length, sumOf(xs, (x) => x.n), Math.round(ch), Math.round(rc), pc(rc, ch), Math.round(sumOf(xs, (x) => x.debt)),
       Math.round(sumOf(xs, (x) => x.reg)), Math.round(sumOf(xs, (x) => x.regPaid)),
       Math.round(sumOf(xs, (x) => x.fed) + sumOf(own, (o) => o.amount)), Math.round(sumOf(xs, (x) => x.fedPaid) + sumOf(own, (o) => o.paid)),
-      sumOf(xs, (x) => x.late) + own.filter((o) => ['overdue', 'partial', 'unconfirmed'].includes(o.status)).length];
+      sumOf(xs, (x) => x.late) + own.filter(isProblem).length];
   });
   const tot = regionRows[0].map((_, i) => (i === 0 ? t('total') : i === 5 ? pc(sumOf(regionRows, (r) => r[4]), sumOf(regionRows, (r) => r[3])) : sumOf(regionRows, (r) => r[i])));
   const fedObs = obs.filter(fed);

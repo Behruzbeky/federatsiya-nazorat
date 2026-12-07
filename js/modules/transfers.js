@@ -1,22 +1,24 @@
 import { t, mon } from '../i18n.js';
 import { table, pill, esc, num, short, kpi, date, icon, segmented, drawer, closeDrawer, toast, card, pct } from '../ui.js';
 import { obligations, S, can, log, orgName, resetCache, metrics, scopeType, scopeId } from '../store.js';
-import { MONTHS, TODAY, OBLIGATIONS, workdaysBetween } from '../data.js';
+import { MONTHS, TODAY, OBLIGATIONS, workdaysBetween, isProblem } from '../data.js';
 import { F, wire, opt, drillBar } from './_common.js';
 import { downloadXLSX, printReport } from '../export.js';
 
-const BAD = ['overdue', 'partial', 'unconfirmed'];
+
+/** Still within its deadline: not paid yet, ordered, or partly paid before the due date. */
+const isOpen = (o) => ['pending', 'ordered'].includes(o.status) || (o.status === 'partial' && o.dueDate >= TODAY);
 let rows = [];
 export function render() {
   const f = F('transfers', { st: 'problem', m: '', kind: '', q: '' });
   const q = (f.q || '').trim().toLowerCase();
   const all = obligations();
-  rows = all.filter((o) => (!f.soc || o.from === f.soc) && (f.st === 'all' || (f.st === 'problem' ? BAD.includes(o.status) : f.st === 'open' ? ['pending', 'ordered'].includes(o.status) : o.status === f.st))
+  rows = all.filter((o) => (!f.soc || o.from === f.soc) && (f.st === 'all' || (f.st === 'problem' ? isProblem(o) : f.st === 'open' ? isOpen(o) : o.status === f.st))
     && (f.m === '' || o.month === +f.m) && (!f.kind || o.kind === f.kind) && (!q || o.id.toLowerCase().includes(q) || orgName(o.from).toLowerCase().includes(q)))
     .sort((a, b) => b.overdueDays - a.overdueDays || b.month - a.month);
   const due = all.filter((o) => o.dueDate < TODAY);
   const ok = due.filter((o) => o.status === 'done').length;
-  const bad = all.filter((o) => BAD.includes(o.status));
+  const bad = all.filter((o) => isProblem(o));
   const mp = metrics().prev;
   const cols = [
     { label: t('obligation'), render: (o) => `<span class="mono">${esc(o.id)}</span><br><small>${mon(o.month)} · ${o.rule} · ${o.pct}%</small>` },
@@ -38,7 +40,7 @@ export function render() {
       ${kpi({ label: t('k_timely'), value: pct(ok / (due.length || 1)), sub: `${num(ok)} / ${num(due.length)}`, ic: 'transfers', tone: 'ok', drill: 'transfers?st=done', d: { now: ok / (due.length || 1), prev: mp.timely, pp: true } })}
       ${kpi({ label: t('k_overdue'), value: num(bad.length), sub: `${short(bad.reduce((s, o) => s + o.amount - o.paid, 0))} ${t('sum')}`, ic: 'clock', tone: 'bad', drill: 'transfers?st=problem', d: { now: bad.length, prev: mp.overdueN, good: 'down' } })}
       ${kpi({ label: t('unconfirmed'), value: num(all.filter((o) => o.status === 'unconfirmed').length), sub: t('bankOnly'), ic: 'bank', tone: 'warn', drill: 'transfers?st=unconfirmed' })}
-      ${kpi({ label: `${t('pending')} · ${mon(MONTHS - 1)}`, value: num(all.filter((o) => ['pending', 'ordered'].includes(o.status)).length), sub: `${t('due')}: ${date(all.find((o) => o.month === MONTHS - 1)?.dueDate)}`, ic: 'calendar', drill: 'transfers?st=open' })}
+      ${kpi({ label: `${t('pending')} · ${mon(MONTHS - 1)}`, value: num(all.filter((o) => isOpen(o)).length), sub: `${t('due')}: ${date(all.find((o) => o.month === MONTHS - 1)?.dueDate)}`, ic: 'calendar', drill: 'transfers?st=open' })}
     </div>
     ${card(t('escalation'), esc4, { cls: '' })}
     <section class="card" style="margin-top:14px">${drillBar('transfers')}<div class="toolbar">

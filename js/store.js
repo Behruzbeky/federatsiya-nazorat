@@ -1,6 +1,6 @@
 import { saveLocal } from './local-records.js';
 // Session state, role-based scope and derived metrics.
-import { REGIONS, SOCIETIES, GROUPS, MEMBERS, AGG, OBLIGATIONS, BANK, REGISTERS, EXPENSES, AUDIT, MONTHS, TODAY, byId, workdaysBetween } from './data.js';
+import { REGIONS, SOCIETIES, GROUPS, MEMBERS, AGG, OBLIGATIONS, BANK, REGISTERS, EXPENSES, AUDIT, MONTHS, TODAY, byId, workdaysBetween, isProblem } from './data.js';
 import { getLang } from './i18n.js';
 
 // perms: view, edit (enter financial data), approve, audit, admin
@@ -106,7 +106,7 @@ export function metrics() {
     const debt = totalDebt();
     const obs = obligations().filter((o) => o.dueDate < TODAY);
     const onTime = obs.filter((o) => o.status === 'done').length;
-    const overdue = obligations().filter((o) => ['overdue', 'partial', 'unconfirmed'].includes(o.status));
+    const overdue = obligations().filter(isProblem);
     const overdueSum = overdue.reduce((s, o) => s + (o.amount - o.paid), 0);
     const regs = registers().filter((r) => r.due < TODAY);
     const regOk = regs.filter((r) => r.submitted && r.submitted <= r.due).length;

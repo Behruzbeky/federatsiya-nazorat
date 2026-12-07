@@ -195,6 +195,9 @@ for (const m of MEMBERS) {
 /* ---------- Transfer obligations ---------- */
 // For each society & month: 20% to region, 10% to center (due 5th working day of next month).
 /** Status and overdue days of an unsettled obligation as of TODAY (one rule for generated, saved and new rows). */
+/** Needs attention: overdue, ordered but not confirmed after the due date, or partly paid AND past the due date.
+ *  A part payment made before the due date is not a problem yet. One definition for every page. */
+export const isProblem = (o) => o.status === 'overdue' || o.status === 'unconfirmed' || (o.status === 'partial' && o.dueDate < TODAY);
 export function refreshDeadline(o) {
   if (['done', 'doneLate', 'voided'].includes(o.status)) return o;
   const late = o.dueDate < TODAY;
