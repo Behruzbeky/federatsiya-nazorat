@@ -2,7 +2,7 @@ import { districtSplit } from '../local-records.js';
 import { t, mon, monFull } from '../i18n.js';
 import { kpi, card, donut, gauge, setGauge, short, num, pct, esc, pill, date, icon, segmented, drillAttr, delta, setDelta } from '../ui.js';
 import { areaChart, mountCharts, updateChart, capsules, updateCapsule, countUp } from '../charts.js';
-import { bank, reconciliationRows, metrics, ranking, obligations, registers, societies, S, orgName, scopeType, resetCache, regionName } from '../store.js';
+import { bank, reconciliationRows, metrics, ranking, obligations, registers, societies, S, orgName, scopeType, resetCache, regionName, can } from '../store.js';
 import { CODES, MONTHS, TODAY, AUDIT, AGG, BANK, nthWorkday, byId, YEAR } from '../data.js';
 import { F, wire } from './_common.js';
 
@@ -67,7 +67,7 @@ export function render() {
   const steps = [[t('p1'), num(m.total)], [t('p2'), short(m.ch)], [t('p3'), `<span data-k="rc" data-v="${m.rc}">${short(m.rc)}</span>`], [t('p4'), num(obs.length)],
     [t('p5'), num(ordered)], [t('p6'), num(confirmed)], [t('p7'), num(regs.filter((r) => r.submitted).length)], [t('p8'), num(AUDIT.length)]];
   const DR = ['members', 'fees', 'bank?st=matched', 'transfers?st=all', 'transfers?st=open', 'transfers?st=done', 'reports', 'audit'];
-  const pipeline = card(t('pipeline'), `<div class="pipeline">${steps.map(([a, b], i) => `<div class="drill"${drillAttr(DR[i], a)}>${esc(a)}<b>${b}</b></div>`).join('')}</div>`);
+  const pipeline = card(t('pipeline'), `<div class="pipeline">${steps.map(([a, b], i) => (DR[i] === 'audit' && !can('audit') ? `<div>${esc(a)}<b>${b}</b></div>` : `<div class="drill"${drillAttr(DR[i], a)}>${esc(a)}<b>${b}</b></div>`)).join('')}</div>`);
 
   return `<div class="page-h"><div><h1>${t('dashboard')}</h1><p>${esc(S.role.user)} · ${esc(t(S.role.key))} · ${date(TODAY)}</p></div>
       <div class="card-a"><a class="btn" href="#/reports">${icon('download', 15)} ${t('export')}</a><a class="btn primary" href="#/bank">${icon('upload', 15)} ${t('uploadStatement')}</a></div></div>

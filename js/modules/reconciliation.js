@@ -51,6 +51,6 @@ export function mount(el,rerender){
       const c={id:crypto.randomUUID(),society:org.id,account:org.account,month,control,stats,at:new Date(),user:S.role.user};
       closings.unshift(c);log('register',t('closePeriod'),c.id,org.name+' · '+mon(month)+' · '+control);
     }
-    rerender();
+    rerender();toast(t(closed?'periodReopened':'periodClosedOk',{m:mon(month),o:org.name}));
   };
 }

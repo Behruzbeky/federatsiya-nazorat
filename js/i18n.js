@@ -194,6 +194,9 @@ Object.assign(D.en,{"advance": "Advance (overpaid)", "advanceKept": "{n} UZS abo
 Object.assign(D.uz,{"rows_one": "qator", "rows_few": "qator", "rows_many": "qator", "ak_login": "Kirish", "ak_import": "Koʻchirma", "ak_confirm": "Bank tasdigʻi", "ak_order": "Topshiriqnoma", "ak_member": "Aʼzo", "ak_rule": "Qoida", "ak_register": "Reyestr", "ak_task": "Topshiriq"});
 Object.assign(D.ru,{"rows_one": "строка", "rows_few": "строки", "rows_many": "строк", "ak_login": "Вход", "ak_import": "Выписка", "ak_confirm": "Подтверждение банка", "ak_order": "Поручение", "ak_member": "Член", "ak_rule": "Правило", "ak_register": "Реестр", "ak_task": "Задача"});
 Object.assign(D.en,{"rows_one": "row", "rows_few": "rows", "rows_many": "rows", "ak_login": "Sign-in", "ak_import": "Statement", "ak_confirm": "Bank confirmation", "ak_order": "Payment order", "ak_member": "Member", "ak_rule": "Rule", "ak_register": "Register", "ak_task": "Task"});
+Object.assign(D.uz,{"periodClosedOk": "{o} · {m}: oy yopildi", "periodReopened": "{o} · {m}: oy qayta ochildi"});
+Object.assign(D.ru,{"periodClosedOk": "{o} · {m}: месяц закрыт", "periodReopened": "{o} · {m}: месяц открыт заново"});
+Object.assign(D.en,{"periodClosedOk": "{o} · {m}: month closed", "periodReopened": "{o} · {m}: month reopened"});
 // demo reset
 Object.assign(D.uz,{"resetDemo": "Demo maʼlumotlarini tiklash", "resetConfirm": "Yana bosing — barcha oʻzgarishlar oʻchadi", "resetNote": "Ushbu brauzerda kiritilgan barcha oʻzgarishlar (koʻchirmalar, taqsimotlar, yopilgan oylar, jurnal) oʻchiriladi va namunaviy maʼlumotlar qayta yuklanadi.", "resetDone": "Demo maʼlumotlari tiklandi"});
 Object.assign(D.ru,{"resetDemo": "Сбросить демо-данные", "resetConfirm": "Нажмите ещё раз — все изменения удалятся", "resetNote": "Все изменения, сделанные в этом браузере (выписки, распределения, закрытые месяцы, журнал), удаляются, и демо-данные загружаются заново.", "resetDone": "Демо-данные восстановлены"});
