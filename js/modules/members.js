@@ -1,9 +1,10 @@
 import {actions,wireCard} from '../contact-card.js';
-import { isClosed } from '../local-records.js';
+import { isClosed, prepend } from '../local-records.js';
+import { readTable, cellDate } from '../table-read.js';
 import { t, mon } from '../i18n.js';
 import { table, pill, esc, money, date, num, short, icon, drawer, closeDrawer, toast, kpi, pct } from '../ui.js';
-import { members, S, orgName, regionName, scopeType, groups, log, resetCache, can } from '../store.js';
-import { nextCardNumber, AGG, MEMBERS, TODAY, REGIONS, memberDebt, memberAdvance, memberRate, TARIFFS, byId, MONTHS, YEAR } from '../data.js';
+import { members, S, orgName, regionName, scopeType, groups, societies, log, resetCache, can } from '../store.js';
+import { nextCardNumber, AGG, MEMBERS, TODAY, REGIONS, memberDebt, memberAdvance, memberRate, TARIFFS, byId, MONTHS, YEAR, CODES } from '../data.js';
 import { F, wire, opt, drillBar } from './_common.js';
 import { downloadXLSX, printReport } from '../export.js';
 
@@ -38,7 +39,7 @@ export function render() {
     { label: t('debtM'), cls: 'r', render: (m) => { const d = memberDebt(m), adv = memberAdvance(m); return d > 0 ? `<b style="color:#ff7b83">${num(d)}</b>` : adv > 0 ? `<b style="color:var(--ok)" title="${esc(t('advance'))}">+${num(adv)}</b><br><small>${t('advance')}</small>` : '<span class="muted">0</span>'; } },
   ];
   return `<div class="page-h"><div><h1>${t('members')}</h1></div>
-    <div class="card-a"><button class="btn" id="mExport">${icon('download', 15)} Excel</button>${can('edit') ? `<button class="btn primary" id="mAdd">${icon('plus', 15)} ${t('add')}</button>` : ''}</div></div>
+    <div class="card-a"><button class="btn" id="mExport">${icon('download', 15)} Excel</button>${can('edit') ? `<button class="btn" id="mImport">${icon('upload', 15)} ${t('mImport')}</button><input type="file" id="mFile" accept=".xlsx,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv" hidden><button class="btn primary" id="mAdd">${icon('plus', 15)} ${t('add')}</button>` : ''}</div></div>
     <div class="grid g4" style="margin-bottom:14px">
       ${kpi({ label: t('k_members'), value: num(all.length), sub: `${t('active')}: ${num(all.filter((m) => m.status === 'active').length)}`, ic: 'members', drill: 'members', d: { now: all.length, prev: prevAll } })}
       ${kpi({ label: String(YEAR), value: `+${num(fresh)}`, sub: t('joined'), ic: 'up', tone: 'ok', drill: `members?joined=${YEAR}`, d: { now: fresh, prev: prevFresh } })}
@@ -123,6 +124,98 @@ export function mount(el, rerender) {
       resetCache(); closeDrawer(); rerender(); toast(t('saved'));
     };
   };
+  const imp = el.querySelector('#mImport'), file = el.querySelector('#mFile');
+  if (imp && file) {
+    imp.onclick = () => drawer(t('mImport'), `<p>${esc(t('mImportHint'))}</p>
+      <ul class="small">${IMPORT_COLS.map(([k, req]) => `<li><b>${esc(t(k))}</b>${req ? ' *' : ''}</li>`).join('')}</ul>
+      <p class="muted small">${esc(t('mImportNote'))}</p>
+      <button class="btn block" id="mTpl">${icon('download', 14)} ${t('mTemplate')}</button>
+      <button class="btn primary block" id="mPick">${icon('upload', 14)} ${t('mChoose')}</button>`);
+    imp.addEventListener('click', () => {
+      document.getElementById('mTpl').onclick = () => downloadXLSX('azolar-royxati-namuna', [{ name: t('members'), header: IMPORT_COLS.map(([k]) => t(k)), rows: sampleRows() }]);
+      document.getElementById('mPick').onclick = () => { closeDrawer(); file.click(); };
+    });
+    file.onchange = async () => {
+      const f = file.files[0]; file.value = ''; if (!f || !can('edit')) return;
+      if (f.size > 10e6) { toast('> 10 MB', 'bad'); return; }
+      let rows;
+      try { rows = await readTable(f); } catch (e) { toast(t(e.message === 'xls' ? 'mOldXls' : 'mBadFile'), 'bad'); return; }
+      importMembers(rows, rerender);
+    };
+  }
   const id = new URLSearchParams(location.hash.split('?')[1] || '').get('id');
   if (id) { const m = members().find((x) => x.id === id); if (m) open(m, rerender); }
+}
+
+/* ---------- Member list import (.xlsx / .csv) ---------- */
+// [label key, required]; headers are recognised in Uzbek (Latin/Cyrillic), Russian and English
+const IMPORT_COLS = [['name', true], ['doc', true], ['society', false], ['group', false], ['joined', false], ['order', false], ['benefit', false], ['phone', false], ['employer', false]];
+const HEAD = {
+  name: /f\.?\s*i\.?\s*(sh|o)|ф\.?\s*и\.?\s*(о|ш)|full\s*name|^ism|исм|familiya|фамили/i,
+  doc: /hujjat|ҳужжат|pasport|паспорт|passport|jshshir|пинфл|жшшир|документ|card/i,
+  society: /jamiyat|жамият|общество|society/i,
+  group: /guruh|гуруҳ|групп|group/i,
+  joined: /qabul|қабул|прием|приём|вступ|joined|sana|сана|дата/i,
+  order: /buyruq|буйруқ|приказ|order/i,
+  benefit: /imtiyoz|имтиёз|льгот|benefit/i,
+  phone: /telefon|телефон|phone/i,
+  employer: /ish\s*joyi|иш\s*жойи|работ|employer/i,
+};
+const norm = (x) => String(x || '').toLowerCase().replace(/[ʻʼ'`’‘]/g, '').replace(/\s+/g, ' ').replace(/\bsh\.?$|\bшаҳри?$|\bшахри?$/, 'sh').trim();
+const BENEFIT = [['pensioner', /pens|пенс|nafaqa|нафақа/i], ['disabled', /nogiron|ногирон|инвалид|disab/i], ['student', /talaba|талаба|студ|student/i]];
+
+function sampleRows() {
+  const s = societies()[0], g = s && byId[s.groups[0]];
+  const d = `${String(TODAY.getDate()).padStart(2, '0')}.${String(TODAY.getMonth() + 1).padStart(2, '0')}.${TODAY.getFullYear()}`;
+  return [['Karimov Aziz Bahodir oʻgʻli', 'AB1234567', s?.name || '', g?.n || 1, d, '№12-B', '', '+998 90 123 45 67', 'MChJ «Namuna»'],
+    ['Saidova Madina Karim qizi', 'AC7654321', s?.name || '', g?.n || 1, d, '№12-B', t('pensioner').split(' ')[0], '', '']];
+}
+
+function importMembers(rows, rerender) {
+  const head = (rows[0] || []).map((h) => String(h || ''));
+  const col = {};
+  for (const [k] of IMPORT_COLS) { const i = head.findIndex((h, j) => HEAD[k].test(h) && !Object.values(col).includes(j)); if (i >= 0) col[k] = i; }
+  if (col.name === undefined || col.doc === undefined) { toast(t('mNoHeader'), 'bad'); return; }
+  const scope = societies();
+  if (col.society === undefined && scope.length !== 1) { toast(t('mNeedSociety'), 'bad'); return; }
+  const bySoc = new Map(); for (const s of scope) { bySoc.set(norm(s.name), s); bySoc.set(norm(s.id), s); }
+  const docs = new Set(MEMBERS.map((m) => m.doc.toLowerCase()));
+  const seqs = {}; const card = (r) => { seqs[r] = (seqs[r] ?? (+nextCardNumber(r).split('-')[1] - 1)) + 1; return `${CODES[r]}-${String(seqs[r]).padStart(6, '0')}`; };
+  const added = [], rejected = [];
+  const get = (r, k) => (col[k] === undefined ? '' : String(r[col[k]] ?? '').trim());
+  rows.slice(1).forEach((r, i) => {
+    const line = i + 2;
+    if (!r.some((c) => String(c || '').trim())) return; // empty line
+    const name = get(r, 'name').slice(0, 120), doc = get(r, 'doc').slice(0, 40);
+    if (!name || !doc) return rejected.push([line, name || doc, 'mr_missing']);
+    if (docs.has(doc.toLowerCase())) return rejected.push([line, name, 'mr_dup']);
+    const soc = col.society === undefined ? scope[0] : bySoc.get(norm(get(r, 'society')));
+    if (!soc) return rejected.push([line, name, 'mr_society']);
+    if (isClosed(soc.id, MONTHS - 1)) return rejected.push([line, name, 'periodLocked']);
+    const gn = parseInt(get(r, 'group'), 10);
+    const group = byId[soc.groups.find((g) => byId[g].n === gn) || soc.groups[0]];
+    const jt = get(r, 'joined');
+    const joined = jt ? cellDate(jt) : new Date(TODAY);
+    if (!joined || joined > TODAY) return rejected.push([line, name, 'mr_date']);
+    const bt = get(r, 'benefit');
+    const benefit = bt ? (BENEFIT.find(([, re]) => re.test(bt)) || [null])[0] : null;
+    if (bt && !benefit) return rejected.push([line, name, 'mr_benefit']);
+    docs.add(doc.toLowerCase());
+    // charging in the system starts with the month of the import; balances from before come with the opening-balance step
+    added.push({ id: 'M-' + crypto.randomUUID(), cardNo: card(soc.region), name, doc, order: get(r, 'order').slice(0, 40) || '—',
+      society: soc.id, region: soc.region, group: group.id, joined, startM: MONTHS - 1, due: 1, paid: 0, status: 'active', benefit,
+      phone: get(r, 'phone').slice(0, 40) || '—', employer: get(r, 'employer').slice(0, 180), ph: 0.5, imported: true });
+  });
+  if (added.length) {
+    prepend(MEMBERS, added.slice());
+    for (const m of added) AGG[m.society].charged[m.startM] += memberRate(m);
+    log('member', t('mImported', { n: added.length }), added[0].id, `${added.length} / ${rows.length - 1}`);
+    S.filters.members = {}; S.pages.members = 0; resetCache();
+  }
+  toast(t('mImported', { n: added.length }) + (rejected.length ? ' · ' + t('rejectedN', { n: rejected.length }) : ''), rejected.length ? 'warn' : 'ok');
+  rerender();
+  if (rejected.length) setTimeout(() => drawer(t('rejectedN', { n: rejected.length }), `<div class="tbl-wrap"><table class="tbl"><thead><tr><th>${t('h_line')}</th><th>${t('name')}</th><th>${t('h_reason')}</th></tr></thead><tbody>
+    ${rejected.slice(0, 200).map(([no, n, k]) => `<tr><td class="r">${no}</td><td>${esc(n)}</td><td>${esc(t(k))}</td></tr>`).join('')}</tbody></table></div>
+    <button class="btn" id="mRejX">${icon('download', 14)} Excel</button>`), 0);
+  setTimeout(() => { const b = document.getElementById('mRejX'); if (b) b.onclick = () => downloadXLSX('rad-etilgan-azolar', [{ name: t('h_reason'), header: [t('h_line'), t('name'), t('h_reason')], rows: rejected.map(([no, n, k]) => [no, n, t(k)]) }]); }, 50);
 }

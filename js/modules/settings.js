@@ -1,7 +1,7 @@
 import { t, mon } from '../i18n.js';
-import { esc, num, icon, card } from '../ui.js';
-import { ROLES } from '../store.js';
-import { RULES, TARIFFS, YEAR, MONTHS, isWorkday, nthWorkday } from '../data.js';
+import { esc, num, icon, card, toast, date } from '../ui.js';
+import { ROLES, can, log } from '../store.js';
+import { RULES, TARIFFS, YEAR, MONTHS, isWorkday, nthWorkday, HOLIDAY_INFO, HOLIDAY_EDITS, saveHolidayEdits } from '../data.js';
 
 const PERMS = ['view', 'edit', 'approve', 'audit', 'admin'];
 const PL = { view: 'perm_view', edit: 'perm_edit', approve: 'perm_approve', audit: 'audit', admin: 'perm_admin' };
@@ -29,7 +29,34 @@ export function render() {
     ${ROLES.map((r) => `<tr><td>${esc(t(r.key))}</td>${PERMS.map((p) => `<td class="perm">${r.perms.includes(p) ? '<span class="y">●</span>' : '<span class="n">○</span>'}</td>`).join('')}</tr>`).join('')}</tbody></table></div>
     <div class="note">${icon('audit', 16)}<span>${t('leastPriv')} ${t('sod')}.</span></div>`);
   const cal = card(`${t('calendar')} · ${mon(MONTHS - 1)} ${YEAR}`, calendar(MONTHS - 1));
+  const years = [YEAR, YEAR + 1];
+  const hol = [...HOLIDAY_INFO].filter(([d]) => years.includes(+d.slice(0, 4))).sort(([a], [b]) => (a < b ? -1 : 1));
+  const dt = (d) => date(new Date(+d.slice(0, 4), +d.slice(5, 7) - 1, +d.slice(8, 10)));
+  const kindLabel = (h) => h.kind === 'transfer' ? `${t('hol_transfer')} ${dt(h.of)}` : t('hol_' + h.kind);
+  const holidays = card(`${t('holidays')} · ${years.join('–')}`, `<div class="tbl-wrap" style="max-height:330px;overflow:auto"><table class="tbl"><tbody>
+    ${hol.map(([d, h]) => `<tr><td class="mono">${dt(d)}</td><td>${h.kind === 'provisional' ? `<span class="pill warn">${esc(kindLabel(h))}</span>` : esc(kindLabel(h))}</td>
+      <td class="r">${can('admin') && h.kind !== 'transfer' ? `<button class="btn sm" type="button" data-hol-del="${d}">${icon('x', 13)}</button>` : ''}</td></tr>`).join('')}</tbody></table></div>
+    ${can('admin') ? `<form id="holAdd" class="toolbar" style="margin-top:10px"><input class="inp" type="date" name="d" required min="${YEAR}-01-01" max="${YEAR + 1}-12-31"><button class="btn primary">${icon('plus', 14)} ${t('add')}</button></form>` : ''}
+    <div class="note">${icon('clock', 16)}<span>${esc(t('holidaysNote'))}</span></div>`);
   return `<div class="page-h"><div><h1>${t('settings')}</h1></div></div>
-    <div class="grid g2" style="margin-bottom:14px">${rules}${roles}</div><div class="grid g2">${tariffs}${cal}</div>
+    <div class="grid g2" style="margin-bottom:14px">${rules}${roles}</div><div class="grid g2" style="margin-bottom:14px">${tariffs}${cal}</div><div class="grid g2">${holidays}</div>
     ${card(t('resetDemo'), `<p class="muted small">${esc(t('resetNote'))}</p><button class="btn" type="button" data-action="resetDemo"><span>${esc(t('resetDemo'))}</span></button>`, { cls: "reset-card" })}`;
+}
+
+export function mount(el) {
+  const apply = (edits, text) => {
+    if (!can('admin')) return;
+    if (!saveHolidayEdits(edits)) { toast(t('storageBlocked'), 'bad'); return; }
+    log('register', text, 'calendar', '—');
+    location.reload(); // due dates and overdue days are recomputed from the new calendar
+  };
+  el.querySelector('#holAdd')?.addEventListener('submit', (e) => {
+    e.preventDefault(); const d = e.target.elements.d.value; if (!d) return;
+    apply({ add: [...new Set([...HOLIDAY_EDITS.add, d])], remove: HOLIDAY_EDITS.remove.filter((x) => x !== d) }, `${t('holidays')}: + ${d}`);
+  });
+  el.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-hol-del]'); if (!b) return;
+    const d = b.dataset.holDel;
+    apply({ add: HOLIDAY_EDITS.add.filter((x) => x !== d), remove: [...new Set([...HOLIDAY_EDITS.remove, d])] }, `${t('holidays')}: − ${d}`);
+  });
 }

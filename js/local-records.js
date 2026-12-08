@@ -23,7 +23,7 @@ const baseline = Object.fromEntries(Object.entries(tables).map(([name, rows]) =>
   [name, new Map(rows.map(row => [rowKey(name,row), JSON.stringify(row)]))]));
 const key = 'federatsiya.presentation.v1';
 /** Forget everything saved in this browser; the next load starts from the sample data. */
-export function resetDemo() { try { localStorage.removeItem(key); localStorage.removeItem(key + '.broken'); } catch (e) { /* storage blocked */ } }
+export function resetDemo() { try { localStorage.removeItem(key); localStorage.removeItem(key + '.broken'); localStorage.removeItem('fn.holidays'); } catch (e) { /* storage blocked */ } }
 const events = [];
 const revive = (_, value) => typeof value === 'string' && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(value) ? new Date(value) : value;
 /** What went wrong with the saved browser copy, if anything: 'corrupt' (unreadable, set aside) or 'full' (not saved). */
@@ -66,6 +66,8 @@ if (state) {
     // saved totals cover the months open when they were saved; months opened since keep the fresh values
     const fit = (saved, fresh) => fresh.map((v, i) => i < saved.length ? saved[i] : v);
     for (const [id, a] of Object.entries(state.agg || {})) AGG[id] = { charged: fit(a.charged, AGG[id].charged), received: fit(a.received, AGG[id].received) };
+    // deadlines of unpaid saved transfers follow the current calendar (a day off added by decree moves them)
+    for (const o of OBLIGATIONS) if (o.allocationId && !o.paid && !['done', 'doneLate', 'voided'].includes(o.status)) o.dueDate = nthWorkday(o.month, o.kind === 'region' ? 3 : 5);
     for (const o of OBLIGATIONS) refreshDeadline(o); // saved rows carry the overdue days of the day they were saved
     events.push(...(state.events || []));
     AUDIT.unshift(...events);
@@ -91,6 +93,10 @@ export function districtSplit(amount, societyIds, month) {
 const AUTO_BASIS = { 'R-5.9': 'Avtomatik · Ustav 5.9 · Tartib 2.4', 'R-5.10': 'Avtomatik · Ustav 5.10 · Tartib 3.4' };
 /** Purpose text that marks a bank line as membership dues (uz latin/cyrillic, ru). */
 export const DUES_RE = /badal|a[ʼ'`’]?zolik|бадал|аъзолик|взнос/i;
+/** Purpose text of a deduction passed up the chain (society → association → Federation). Such a line also mentions
+ *  "badal" ("badallardan 20%"), but it is money already split once: splitting it again is forbidden (Ustav 5.9). */
+export const DEDUCTION_RE = /ajratm|ажратм|отчисл|yuqori\s+tashkilot|юқори\s+ташкилот|вышестоящ/i;
+export const isDuesPurpose = (p) => DUES_RE.test(p) && !DEDUCTION_RE.test(p);
 
 /**
  * Split a confirmed membership-dues receipt as soon as it is matched and create the transfer obligations:
@@ -100,6 +106,7 @@ export const DUES_RE = /badal|a[ʼ'`’]?zolik|бадал|аъзолик|взн�
  */
 export function autoAllocate(r, user) {
   if (!r || r.status !== 'matched' || r.kind !== 'memberDues' || !r.region) return null;
+  if (DEDUCTION_RE.test(r.purpose || '')) return null; // already-split money is never split again
   const prior = allocationsFor(r.id);
   if (prior.some(a => !a.voided)) return null;
   const direct = !r.society, rule = direct ? 'R-5.10' : 'R-5.9';

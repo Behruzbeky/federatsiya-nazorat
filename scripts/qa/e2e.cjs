@@ -5,24 +5,27 @@
 const { chromium } = require(process.env.PLAYWRIGHT || 'playwright');
 const fs = require('fs'); const os = require('os'); const path = require('path');
 const CSV = path.join(os.tmpdir(), 'fn-e2e.csv'), XLSX = path.join(os.tmpdir(), 'fn-e2e-council.xlsx');
+// A month can be closed only after it ends, so the run plays 4 January 2027: December 2026 is over and still open.
+const URL = (process.env.APP_URL || 'http://localhost:8765/').replace(/\?.*$/, '') + '?today=' + (process.env.E2E_TODAY || '2027-01-04');
 (async () => {
   const b = await chromium.launch(); const p = await (await b.newContext({ bypassCSP: true, acceptDownloads: true })).newPage(); const errs = [];
   p.on('pageerror', e => errs.push(e.message)); p.on('dialog', d => { errs.push('dialog'); d.dismiss(); });
   const step = (n, ...a) => console.log(`[${n}]`, ...a);
-  const login = async (role) => { await p.goto((process.env.APP_URL || 'http://localhost:8765/')); await p.evaluate(() => sessionStorage.clear()); await p.reload();
+  const login = async (role) => { await p.goto(URL); await p.evaluate(() => sessionStorage.clear()); await p.reload();
     await p.click(`[data-role=${role}]`); await p.click('#loginForm [type=submit]'); await p.waitForSelector('.page'); };
   const D = (fn, arg) => p.evaluate(async ([src, arg]) => { const D = await import('/js/data.js'); const L = await import('/js/local-records.js'); return eval(src)(D, L, arg); }, [fn.toString(), arg]);
   const go = async (h) => { await p.evaluate(x => location.hash = x, h); await p.waitForTimeout(350); };
 
   await login('acc');
   const acct = await D((D) => D.SOCIETIES.find(s => s.id === 'R10-S1').account);
-  const day = await D((D) => { const t = D.TODAY; return `${String(t.getDate()).padStart(2, '0')}.${String(t.getMonth() + 1).padStart(2, '0')}.${t.getFullYear()}`; });
+  const TM = await D((D) => D.LAST_ENDED); // the month the receipt belongs to and the chair closes
+  const day = await D((D, L, m) => { const t = new Date(D.YEAR, m + 1, 0); return `${String(t.getDate()).padStart(2, '0')}.${String(t.getMonth() + 1).padStart(2, '0')}.${t.getFullYear()}`; }, TM);
   fs.writeFileSync(CSV, `id;sana;summa;payer;account;purpose\nE2E-0001;${day};500000;Toshkent korxonasi;${acct};Aʼzolik badali, 25 aʼzo\n`);
   await go('#/bank'); await p.setInputFiles('#csv', CSV); await p.waitForSelector('.toast');
   step(1, 'accountant imports statement →', await p.locator('.toast').last().textContent());
 
   const split = await D((D, L) => { const a = L.allocations.find(x => x.ref === 'E2E-0001' && !x.voided); return a && a.rows.map(r => `${r.to}:${r.pct}%=${r.sum}`).join(' '); });
-  const obs = await D((D) => D.OBLIGATIONS.filter(o => o.ref === 'E2E-0001' || (o.from === 'R10-S1' && o.month === D.MONTHS - 1 && o.status !== 'voided')).map(o => ({ id: o.id, to: o.to, pct: o.pct, amount: o.amount, status: o.status })));
+  const obs = await D((D, L, m) => D.OBLIGATIONS.filter(o => o.ref === 'E2E-0001' || (o.from === 'R10-S1' && o.month === m && o.status !== 'voided')).map(o => ({ id: o.id, to: o.to, pct: o.pct, amount: o.amount, status: o.status })), TM);
   step(2, 'automatic split:', split); step(2, 'obligations this month:', JSON.stringify(obs));
 
   const reg = obs.find(o => o.to === 'R10'), fed = obs.find(o => o.to === 'CENTER');
@@ -48,7 +51,7 @@ const CSV = path.join(os.tmpdir(), 'fn-e2e.csv'), XLSX = path.join(os.tmpdir(), 
   step(4, 'region confirms 20% →', await confirm('region', reg, 'BNK-E2E-20'));
   step(4, 'central finance confirms 10% →', await confirm('fin', fed, 'BNK-E2E-10'));
 
-  await login('chair'); await go(`#/reconciliation?soc=R10-S1&m=${await D((D) => D.MONTHS - 1)}`);
+  await login('chair'); await go(`#/reconciliation?soc=R10-S1&m=${TM}`);
   const recon = await p.evaluate(() => document.querySelector('#view .page')?.innerText.split('\n').filter(l => /\d/.test(l)).slice(0, 10).join(' | '));
   step(5, 'chair sees reconciliation:', recon.slice(0, 300));
   if (await p.locator('#periodAction').count()) {
@@ -62,7 +65,7 @@ const CSV = path.join(os.tmpdir(), 'fn-e2e.csv'), XLSX = path.join(os.tmpdir(), 
 
   await p.reload(); await p.waitForSelector('.page');
   const after = await D((D, L, ids) => ({ obs: D.OBLIGATIONS.filter(o => ids.includes(o.id)).map(o => o.status), receipt: !!D.BANK.find(r => r.id === 'E2E-0001'),
-    closed: L.isClosed('R10-S1', D.MONTHS - 1), audit: D.AUDIT.filter(a => /E2E|BNK-E2E/.test(a.obj + a.basis + a.text) || ids.includes(a.obj)).map(a => a.kind) }), [reg.id, fed.id]);
+    closed: L.isClosed('R10-S1', D.LAST_ENDED), audit: D.AUDIT.filter(a => /E2E|BNK-E2E/.test(a.obj + a.basis + a.text) || ids.includes(a.obj)).map(a => a.kind) }), [reg.id, fed.id]);
   step(6, 'after reload (saved):', JSON.stringify(after));
 
   await login('overview'); await go('#/reports');
