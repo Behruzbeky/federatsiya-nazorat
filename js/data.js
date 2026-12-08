@@ -14,6 +14,10 @@ export const TODAY = startDate();
 const closingPrevYear = TODAY.getMonth() === 0;
 export const YEAR = closingPrevYear ? TODAY.getFullYear() - 1 : TODAY.getFullYear();
 export const MONTHS = closingPrevYear ? 12 : TODAY.getMonth() + 1; // open periods: January .. MONTHS
+/** A month can be closed only after it has ended (from the 1st of the next month): receipts may still arrive until then. */
+export const monthEnded = (m) => new Date(YEAR, m + 1, 1) <= TODAY;
+/** The latest month that has ended: the natural one to reconcile and close. */
+export const LAST_ENDED = monthEnded(MONTHS - 1) ? MONTHS - 1 : MONTHS - 2;
 
 function rng(seed) {
   return () => {
@@ -23,16 +27,51 @@ function rng(seed) {
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
 }
-const R = rng(20261031);
+// The extra Bukhara societies (pilot region) draw from their own sequence, so adding them leaves every number of
+// the other societies, and therefore the presenter script, exactly as before.
+const R0 = rng(20261031), RX = rng(20261208);
+let rngNow = R0;
+const R = () => rngNow();
+const useRng = (extra) => { rngNow = extra ? RX : R0; };
 const pick = (a) => a[Math.floor(R() * a.length)];
 const int = (a, b) => a + Math.floor(R() * (b - a + 1));
 
 /* ---------- Working-day calendar (Uzbekistan) ---------- */
-// Fixed public holidays repeat every year; Ramazan and Qurbon Hayit (and transferred days off) move and are
-// set by decree each year: add them to MOVABLE when published. 2027 Hayit dates are NOT entered yet.
+// Fixed public holidays repeat every year. Ramazon and Qurbon Hayit move and are announced each year, and the
+// President adds extra days off by decree (e.g. PF-257, 24.12.2025): those go to MOVABLE, or are entered by the
+// administrator in Settings → Holidays without a code change. A holiday that falls on Saturday or Sunday moves the
+// day off to the next working day (Labour Code art. 208: 08.03.2026 Sunday → 09.03.2026 Monday off).
 const FIXED = ['01-01', '03-08', '03-21', '05-09', '09-01', '10-01', '12-08', '12-31'];
-const MOVABLE = ['2026-03-20', '2026-03-23', '2026-05-27', '2026-05-28'];
-const HOLIDAYS = new Set([...MOVABLE, ...[2025, 2026, 2027, 2028].flatMap((y) => FIXED.map((d) => `${y}-${d}`))]);
+const MOVABLE = ['2026-03-20', '2026-05-27', '2026-05-28', '2026-05-29', '2026-08-31'];
+// Not announced yet: astronomical estimates, to be confirmed by the Muslim Board / decree and corrected in Settings.
+export const PROVISIONAL = ['2027-03-09', '2027-05-16'];
+const ADMIN_KEY = 'fn.holidays';
+/** Holidays entered or removed by the administrator: { add: [iso], remove: [iso] } */
+export const HOLIDAY_EDITS = (() => {
+  try { const v = JSON.parse(localStorage.getItem(ADMIN_KEY) || '{}'); return { add: Array.isArray(v.add) ? v.add : [], remove: Array.isArray(v.remove) ? v.remove : [] }; }
+  catch (e) { return { add: [], remove: [] }; }
+})();
+export function saveHolidayEdits(edits) { try { localStorage.setItem(ADMIN_KEY, JSON.stringify(edits)); return true; } catch (e) { return false; } }
+const isoOf = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+/** iso date -> { kind: 'fixed' | 'movable' | 'provisional' | 'admin' | 'transfer', of?: iso } */
+export const HOLIDAY_INFO = new Map();
+{
+  const base = [];
+  for (const y of [2025, 2026, 2027, 2028]) for (const d of FIXED) base.push([`${y}-${d}`, 'fixed']);
+  for (const d of MOVABLE) base.push([d, 'movable']);
+  for (const d of PROVISIONAL) base.push([d, 'provisional']);
+  for (const d of HOLIDAY_EDITS.add) if (/^\d{4}-\d{2}-\d{2}$/.test(d)) base.push([d, 'admin']);
+  for (const [d, kind] of base) if (!HOLIDAY_EDITS.remove.includes(d)) HOLIDAY_INFO.set(d, { kind });
+  const off = (x) => x.getDay() === 0 || x.getDay() === 6 || HOLIDAY_INFO.has(isoOf(x));
+  for (const [d, h] of [...HOLIDAY_INFO].sort(([a], [b]) => (a < b ? -1 : 1))) {
+    const x = new Date(+d.slice(0, 4), +d.slice(5, 7) - 1, +d.slice(8, 10));
+    if (x.getDay() !== 0 && x.getDay() !== 6) continue;
+    while (off(x)) x.setDate(x.getDate() + 1);
+    const t = isoOf(x);
+    if (!HOLIDAY_EDITS.remove.includes(t)) HOLIDAY_INFO.set(t, { kind: 'transfer', of: d });
+  }
+}
+const HOLIDAYS = new Set(HOLIDAY_INFO.keys());
 export const iso = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 export const isWorkday = (d) => d.getDay() !== 0 && d.getDay() !== 6 && !HOLIDAYS.has(iso(d));
 /** n-th working day of the month after `m` (0-based month of YEAR) */
@@ -92,7 +131,7 @@ export const BENEFITS = { pensioner: 0.5, disabled: 1, student: 0.5 };
 const RAW = [
   ['Qoraqalpogʻiston Respublikasi', 'Республика Каракалпакстан', 'Republic of Karakalpakstan', ['Nukus sh.', 'Xoʻjayli', 'Toʻrtkoʻl', 'Chimboy']],
   ['Andijon viloyati', 'Андижанская область', 'Andijan region', ['Andijon sh.', 'Asaka', 'Xonobod sh.', 'Shahrixon']],
-  ['Buxoro viloyati', 'Бухарская область', 'Bukhara region', ['Buxoro sh.', 'Gʻijduvon', 'Kogon', 'Vobkent']],
+  ['Buxoro viloyati', 'Бухарская область', 'Bukhara region', ['Buxoro sh.', 'Gʻijduvon', 'Kogon sh.', 'Vobkent']],
   ['Fargʻona viloyati', 'Ферганская область', 'Fergana region', ['Fargʻona sh.', 'Margʻilon sh.', 'Qoʻqon sh.', 'Rishton']],
   ['Jizzax viloyati', 'Джизакская область', 'Jizzakh region', ['Jizzax sh.', 'Zomin', 'Gʻallaorol', 'Doʻstlik']],
   ['Xorazm viloyati', 'Хорезмская область', 'Khorezm region', ['Urganch sh.', 'Xiva', 'Xonqa', 'Gurlan']],
@@ -122,6 +161,25 @@ RAW.forEach(([uz, ru, en, ds], ri) => {
     }
   });
 });
+// Bukhara pilot: the region's 2 cities and 11 districts (the first four are in RAW above). Demo accounts and figures.
+const PILOT = { R03: ['Buxoro tumani', 'Kogon tumani', 'Olot', 'Jondor', 'Qorakoʻl', 'Qorovulbozor', 'Peshku', 'Romitan', 'Shofirkon'] };
+useRng(true);
+for (const [rid, names] of Object.entries(PILOT)) {
+  const region = REGIONS.find((r) => r.id === rid);
+  for (const d of names) {
+    const s = { id: `${rid}-S${region.societies.length + 1}`, region: rid, name: d, groups: [], extra: true,
+      payRate: 0.62 + R() * 0.36, discipline: R(), account: `TEST0000${int(100000000000, 999999999999)}` };
+    region.societies.push(s.id); SOCIETIES.push(s);
+    const gn = int(2, 3);
+    for (let g = 1; g <= gn; g++) {
+      const grp = { id: `${s.id}-G${g}`, society: s.id, region: rid, n: g, head: null };
+      s.groups.push(grp.id); GROUPS.push(grp);
+    }
+  }
+}
+useRng(false);
+/** The societies of the original demo set (random picks below stay on them so the seeded story does not change). */
+const BASE_SOCIETIES = SOCIETIES.filter((s) => !s.extra);
 export const byId = {};
 [...REGIONS, ...SOCIETIES, ...GROUPS].forEach((o) => { byId[o.id] = o; });
 
@@ -141,6 +199,7 @@ export function nextCardNumber(region) {
 const regionSequences = {};
 let seq = 1;
 for (const s of SOCIETIES) {
+  useRng(s.extra);
   const n = int(70, 190);
   for (let i = 0; i < n; i++) {
     const f = R() < 0.46;
@@ -166,6 +225,7 @@ for (const s of SOCIETIES) {
     });
   }
 }
+useRng(false);
 for (const g of GROUPS) {
   const m = MEMBERS.find((x) => x.group === g.id && x.status === 'active');
   g.head = m ? m.name.split(' ').slice(0, 2).join(' ') : '—';
@@ -181,6 +241,7 @@ const LATE = [0.18, 0.04, 0.22, 0.06, 0.1, 0.16, 0.34, 0.3, 0.05, 0];
 export const AGG = {};
 for (const s of SOCIETIES) AGG[s.id] = { charged: Array(MONTHS).fill(0), received: Array(MONTHS).fill(0) };
 for (const m of MEMBERS) {
+  useRng(byId[m.society].extra);
   const a = AGG[m.society]; const rate = memberRate(m);
   for (let k = 0; k < m.due; k++) a.charged[m.startM + k] += rate;
   // paid months are spread across the member's due range (partial payers skip some months)
@@ -191,6 +252,7 @@ for (const m of MEMBERS) {
   }
   if (m.joined.getFullYear() === YEAR) { a.charged[m.startM] += TARIFF.entry; a.received[m.startM] += TARIFF.entry; }
 }
+useRng(false);
 
 /* ---------- Transfer obligations ---------- */
 // For each society & month: 20% to region, 10% to center (due 5th working day of next month).
@@ -208,7 +270,7 @@ export function refreshDeadline(o) {
 
 // For each region & month: 36% of direct collections to center (due 3rd working day).
 export const OBLIGATIONS = [];
-let oseq = 1;
+let oseq = 1, xoseq = 1;
 function makeOb(o) {
   const dueDate = nthWorkday(o.month, o.dueN);
   const closed = dueDate < TODAY;
@@ -226,16 +288,19 @@ function makeOb(o) {
     : paid >= o.amount ? (bankDate <= dueDate ? 'done' : 'doneLate')
     : paid > 0 ? 'partial' : orderDate ? 'unconfirmed' : 'overdue';
   const overdueDays = closed && status !== 'done' ? workdaysBetween(dueDate, bankDate && paid >= o.amount ? bankDate : TODAY) : 0;
-  OBLIGATIONS.push({ ...o, id: `OB-${String(oseq++).padStart(5, '0')}`, dueDate, paid, orderDate, bankDate, status, overdueDays,
+  const { extra, ...ob } = o;
+  OBLIGATIONS.push({ ...ob, id: extra ? `OB-B${String(xoseq++).padStart(4, '0')}` : `OB-${String(oseq++).padStart(5, '0')}`, dueDate, paid, orderDate, bankDate, status, overdueDays,
     orderNo: orderDate ? `PT-${int(1000, 9999)}` : null, bankRef: bankDate ? `TXN${int(10000000, 99999999)}` : null });
 }
 for (let m = 0; m < MONTHS; m++) {
   for (const s of SOCIETIES) {
+    useRng(s.extra);
     const base = Math.round(AGG[s.id].received[m]);
     const { rows } = distribute(base, 'R-5.9');
-    makeOb({ from: s.id, to: s.region, kind: 'society', month: m, dueN: 5, amount: rows[0].sum, rule: 'R-5.9', pct: 20, discipline: s.discipline });
-    makeOb({ from: s.id, to: 'CENTER', kind: 'society', month: m, dueN: 5, amount: rows[1].sum, rule: 'R-5.9', pct: 10, discipline: s.discipline });
+    makeOb({ from: s.id, to: s.region, kind: 'society', month: m, dueN: 5, amount: rows[0].sum, rule: 'R-5.9', pct: 20, discipline: s.discipline, extra: s.extra });
+    makeOb({ from: s.id, to: 'CENTER', kind: 'society', month: m, dueN: 5, amount: rows[1].sum, rule: 'R-5.9', pct: 10, discipline: s.discipline, extra: s.extra });
   }
+  useRng(false);
   for (const r of REGIONS) {
     const direct = Math.round(1800000 + R() * 4200000);
     const { rows } = distribute(direct, 'R-5.10');
@@ -247,11 +312,13 @@ for (let m = 0; m < MONTHS; m++) {
 // Matched receipts of a society in a month add up exactly to AGG.received, so every total in the UI
 // can be drilled down to the bank lines it came from.
 export const BANK = [];
-let tseq = 1;
+let tseq = 1, xtseq = 1;
+const XBANK = []; // pilot societies' lines, added after the seeded repeats below so those stay the same
 const MON_UZ = ['yanvar', 'fevral', 'mart', 'aprel', 'may', 'iyun', 'iyul', 'avgust', 'sentabr', 'oktyabr', 'noyabr', 'dekabr'];
 const lastDay = (m) => (YEAR === TODAY.getFullYear() && m === TODAY.getMonth() ? TODAY.getDate() : new Date(YEAR, m + 1, 0).getDate());
 for (let m = 0; m < MONTHS; m++) {
   for (const s of SOCIETIES) {
+    useRng(s.extra);
     let left = Math.round(AGG[s.id].received[m]);
     AGG[s.id].received[m] = left;
     const parts = int(2, 5);
@@ -259,32 +326,36 @@ for (let m = 0; m < MONTHS; m++) {
       const amt = p === parts - 1 ? left : Math.min(left, Math.round(left * (0.2 + R() * 0.3) / 1000) * 1000);
       left -= amt;
       const cnt = Math.max(1, Math.round(amt / TARIFF.monthly));
-      BANK.push({ id: `TXN${String(60000000 + tseq++)}`, date: new Date(YEAR, m, int(1, lastDay(m))), month: m, amount: amt,
+      (s.extra ? XBANK : BANK).push({ id: s.extra ? `TXN${String(70000000 + xtseq++)}` : `TXN${String(60000000 + tseq++)}`, date: new Date(YEAR, m, int(1, lastDay(m))), month: m, amount: amt,
         payer: `${s.name} tayanch guruhi (roʻyxat ${cnt} nafar)`, account: s.account, society: s.id, region: s.region,
         purpose: `Aʼzolik badali, ${MON_UZ[m]} ${YEAR}, ${cnt} aʼzo`, status: 'matched' });
     }
   }
+  useRng(false);
 }
 const UNKNOWN = ['Jismoniy shaxs', 'XK «Baraka Savdo»', 'Naqd pul topshirish', 'P2P oʻtkazma', 'MChJ «Ishonch Servis»'];
 for (let i = 0; i < 14; i++) {
-  const s = pick(SOCIETIES);
+  const s = pick(BASE_SOCIETIES);
   const um = Math.max(0, MONTHS - 2); // unclear receipts sit in the previous month
   BANK.push({ id: `TXN${String(60000000 + tseq++)}`, date: new Date(YEAR, um, int(1, 28)), month: um, amount: int(1, 40) * 12000,
     payer: pick(UNKNOWN), account: s.account, society: s.id, region: s.region, purpose: pick(['badal', 'toʻlov', 'aʼzolik uchun', '—']), status: 'unclear' });
 }
 for (let i = 0; i < 4; i++) { const src = BANK[int(0, 200)]; BANK.push({ ...src, status: 'duplicate', dupOf: src.id }); }
+BANK.push(...XBANK);
 BANK.sort((a, b) => b.date - a.date);
 
 /* ---------- Registers & reports submission ---------- */
 export const REGISTERS = [];
 for (let m = 0; m < MONTHS; m++) {
   for (const s of SOCIETIES) {
+    useRng(s.extra);
     const due = new Date(YEAR, m + 1, 5);
     const closed = due < TODAY;
     const late = R() < 0.12 + (1 - s.discipline) * 0.12;
     const sub = closed ? (late ? (R() < 0.3 ? null : addDays(due, int(1, 9))) : addDays(due, -int(0, 4))) : (R() < 0.15 ? addDays(TODAY, -int(0, 3)) : null);
     REGISTERS.push({ kind: 'society', org: s.id, region: s.region, month: m, due, submitted: sub, ver: sub ? int(1, 3) : 0 });
   }
+  useRng(false);
   for (const r of REGIONS) {
     const due = new Date(YEAR, m + 1, 7);
     const closed = due < TODAY;
@@ -297,21 +368,24 @@ for (let m = 0; m < MONTHS; m++) {
 export const EXPENSES = [];
 const EXP = ['Tushuntirish varaqalari chop etish', 'Iste’molchilar uchun seminar', 'Bozor monitoringi (transport)', 'Ofis jihozlari', 'Huquqiy maslahat kuni', 'Aloqa xizmatlari'];
 for (const g of GROUPS) {
+  useRng(byId[g.society].extra);
   const n = int(1, 4);
   for (let i = 0; i < n; i++) {
     EXPENSES.push({ id: `EX-${g.id}-${i}`, group: g.id, society: g.society, region: g.region, title: pick(EXP),
       date: new Date(YEAR, int(0, Math.max(0, MONTHS - 2)), int(1, 28)), amount: int(2, 18) * 25000, doc: R() < 0.84 ? `Dalolatnoma №${int(10, 99)}` : null });
   }
 }
+useRng(false);
 
 /* ---------- Audit journal (seed) ---------- */
 export const USERS = ['A. Karimov (markaziy moliya)', 'D. Rahimova (buxgalter)', 'S. Yusupov (rais)', 'N. Saidova (auditor)', 'tizim'];
 export const AUDIT = [];
+const BASE_MEMBERS = MEMBERS.filter((m) => !byId[m.society].extra);
 const ACT = [['import', 'Bank koʻchirmasi yuklandi'], ['confirm', 'Toʻlov bank tomonidan tasdiqlandi'], ['member', 'Aʼzo maʼlumoti oʻzgartirildi'],
   ['order', 'Toʻlov topshiriqnomasi yaratildi'], ['rule', 'Qoida versiyasi koʻrib chiqildi'], ['login', 'Tizimga kirish'], ['register', 'Reyestr yuborildi']];
 for (let i = 0; i < 60; i++) {
-  const [k, t] = pick(ACT); const s = pick(SOCIETIES);
+  const [k, t] = pick(ACT); const s = pick(BASE_SOCIETIES);
   AUDIT.push({ at: new Date(YEAR, TODAY.getMonth(), TODAY.getDate() - 1 - Math.floor(i / 3), int(8, 18), int(0, 59)), user: pick(USERS), kind: k, text: t,
-    obj: k === 'member' ? pick(MEMBERS).id : k === 'confirm' || k === 'order' ? `OB-${String(int(1, 1200)).padStart(5, '0')}` : s.id,
+    obj: k === 'member' ? pick(BASE_MEMBERS).id : k === 'confirm' || k === 'order' ? `OB-${String(int(1, 1200)).padStart(5, '0')}` : s.id,
     basis: k === 'confirm' ? `TXN${int(60000000, 60000300)}` : k === 'member' ? 'Ariza №' + int(10, 99) : '—', ip: `10.12.${int(1, 40)}.${int(2, 250)}` });
 }

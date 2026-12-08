@@ -1,13 +1,13 @@
 import {t,mon} from '../i18n.js';
 import {societies,bank,obligations,can,canReopen,S,log} from '../store.js';
-import {MONTHS,YEAR,AGG} from '../data.js';
+import {MONTHS,YEAR,AGG,monthEnded,LAST_ENDED} from '../data.js';
 import {closings} from '../local-records.js';
 import {F,opt,wire} from './_common.js';
 import {esc,num,card,toast} from '../ui.js';
 
 function selection(){
   const orgs=societies();
-  const f=F('reconciliation',{soc:orgs[0]?.id,m:String(MONTHS-1)});
+  const f=F('reconciliation',{soc:orgs[0]?.id,m:String(Math.max(0,LAST_ENDED))});
   const org=orgs.find(o=>o.id===f.soc)||orgs[0], month=Number(f.m);
   if(!org)return {};
   // rows on this account that were assigned to the association (region set, no society) are not this society's
@@ -32,10 +32,10 @@ export function render(){
   ${card(t('reconciliation'),`<dl class="kv">${fields.map(([k,v])=>'<dt>'+t(k)+'</dt><dd>'+num(v)+'</dd>').join('')}</dl>
     <a class="btn" href="#/bank?soc=${encodeURIComponent(org.id)}&m=${month}">${t('bankRows')} (${rows.length})</a>
     <a class="btn" href="#/transfers?st=all&soc=${encodeURIComponent(org.id)}&m=${month}">${t('transfers')}</a>
-    <form id="periodAction"><p>${closed?t('periodLocked')+' · '+esc(closed.user)+' · '+closed.at.toLocaleDateString():t('noClosure')}</p>
+    ${!closed&&!monthEnded(month)?'<div class="note warn"><span>'+esc(t('monthOpen',{m:mon(month)}))+'</span></div>':`<form id="periodAction"><p>${closed?t('periodLocked')+' · '+esc(closed.user)+' · '+closed.at.toLocaleDateString():t('noClosure')}</p>
     <label class="field">${t('controlTotal')}<input name="control" type="number" min="0" step="0.01" required value="${closed?.control??''}" ${closed?'readonly':''}></label>
     <p id="variance" aria-live="polite"></p>${closed?'<label class="field">'+t('reason')+'<input name="reason" required></label>':''}
-    ${(closed?canReopen():can('approve'))?'<button class="btn primary">'+t(closed?'reopenPeriod':'closePeriod')+'</button>':''}</form>`)}`;
+    ${(closed?canReopen():can('approve'))?'<button class="btn primary">'+t(closed?'reopenPeriod':'closePeriod')+'</button>':''}</form>`}`)}`;
 }
 export function mount(el,rerender){
   wire(el,'reconciliation',rerender);const form=el.querySelector('#periodAction');if(!form)return;
@@ -46,6 +46,7 @@ export function mount(el,rerender){
     const control=form.elements.control.valueAsNumber;
     if(closed){const reason=form.elements.reason.value.trim();if(!reason)return;closed.reopened={at:new Date(),user:S.role.user,reason};log('register',t('reopenPeriod'),closed.id,reason);}
     else{
+      if(!monthEnded(month)){toast(t('monthOpen',{m:mon(month)}),'bad');return;}
       const incomplete=selection().rows.some(r=>r.payroll?.length && Math.abs(r.amount-r.payroll.reduce((n,l)=>n+l.amount,0))>=0.005);
       if(incomplete || unclear.length || Math.abs(control-stats.total)>=0.005 || Math.abs(AGG[org.id].received[month]-stats.dues)>=0.005){toast(t('resolveFirst'),'bad');return;}
       const c={id:crypto.randomUUID(),society:org.id,account:org.account,month,control,stats,at:new Date(),user:S.role.user};

@@ -2,7 +2,7 @@ import { t } from '../i18n.js';
 import { drawer, closeDrawer, esc, num, toast } from '../ui.js';
 import { bank, members, societies, S, log, resetCache, can, scopeType, scopeId, regionName } from '../store.js';
 import { AGG, OBLIGATIONS, MEMBERS, REGIONS, byId, memberDebt } from '../data.js';
-import { allocations, isClosed, autoAllocate } from '../local-records.js';
+import { allocations, isClosed, autoAllocate, DEDUCTION_RE } from '../local-records.js';
 import { opt } from './_common.js';
 
 const categories = ['memberDues','sponsor','grant','aid','loanAid','otherReceipt'];
@@ -69,6 +69,7 @@ function correction(r, rerender) {
     const org=byId[f.society];
     const allowed=org && (org.societies ? directRegions().includes(org) : societies().includes(org));
     if(!allowed || !categories.includes(f.kind) || !f.reason.trim()){toast(t('invalidRow'),'bad');return;}
+    if(f.kind==='memberDues' && DEDUCTION_RE.test(r.purpose||'')){toast(t('deductionNoSplit'),'bad');return;}
     const target=org.societies ? {society:'',region:org.id} : {society:org.id,region:org.region};
     if(target.society===r.society && target.region===r.region && f.kind===r.kind) return;
     if((target.society && isClosed(target.society,r.month)) || (r.society && isClosed(r.society,r.month))){toast(t('periodLocked'),'bad');return;}

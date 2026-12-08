@@ -1,5 +1,5 @@
 import {receiptActions,mountReceiptActions} from './receipt-work.js';
-import {isClosed, autoAllocate, DUES_RE, bulk, addFront} from '../local-records.js';
+import {isClosed, autoAllocate, DUES_RE, DEDUCTION_RE, bulk, addFront} from '../local-records.js';
 import { t, mon } from '../i18n.js';
 import { table, pill, esc, num, short, kpi, date, icon, drawer, closeDrawer, toast, segmented, downloadCSV } from '../ui.js';
 import { bank, S, can, log, resetCache, regionName, societies, scopeType, scopeId } from '../store.js';
@@ -27,7 +27,7 @@ export function render() {
     { label: t('payer'), cls: 'wrap', render: (b) => `${esc(b.payer)}<br><small>${esc(b.purpose)}${b.kind ? ' · ' + esc(t(b.kind)) : ''}</small>` },
     { label: `${t('account')} / ${t('society')}`, render: (b) => `<span class="mono">${esc(b.account.slice(0, 5))}…${esc(b.account.slice(-4))}</span><br><small>${esc(byId[b.society]?.name || (b.status === 'matched' && b.region ? t('to_region') : t('unclear')))} · ${esc(regionName(b.region))}</small>` },
     { label: t('amount'), cls: 'r', render: (b) => `<b>${num(b.amount)}</b>` },
-    { label: t('status'), render: (b) => pill(b.status) + (b.dupOf ? `<br><small>= ${esc(b.dupOf)}</small>` : '') + (b.suspect && b.status === 'unclear' ? `<br><small class="warn-text">${esc(t('suspect', { id: b.suspect }))}</small>` : '') },
+    { label: t('status'), render: (b) => pill(b.status) + (b.dupOf ? `<br><small>= ${esc(b.dupOf)}</small>` : '') + (b.suspect && b.status === 'unclear' ? `<br><small class="warn-text">${esc(t('suspect', { id: b.suspect }))}</small>` : '') + (b.deduction && b.status === 'unclear' ? `<br><small class="warn-text">${esc(t('deductionLine'))}</small>` : '') },
     { label: '', cls: 'r', render: (b) => (b.status === 'unclear' && can('edit') ? `<button class="btn sm" data-assign="${esc(b.id)}">${t('assign')}</button>` : b.kind === 'memberDues' ? `<a class="btn sm" href="#/distribution?rule=${b.society ? 'R-5.9' : 'R-5.10'}&ref=${encodeURIComponent(b.id)}">${t('distribution')}</a>` : '') + receiptActions(b) },
   ];
   const keep = `m=${f.m}&region=${f.region}&soc=${f.soc}`;
@@ -111,6 +111,8 @@ function importCSV(text) {
     if (twin) { row.suspect = twin; suspects++; return; }
     seen.set(sig(when, amount, acc, payer), id);
     // a known society account + "badal" in the purpose = membership dues: confirm and split at once
+    // a deduction line ("Yuqori tashkilotga ajratmalar (badallardan 20%)") is already split money: never split it again
+    if (DEDUCTION_RE.test(purpose)) { row.deduction = true; return; }
     if (soc && DUES_RE.test(purpose)) {
       row.status = 'matched'; row.kind = 'memberDues'; row.autoMatched = true;
       AGG[soc.id].received[row.month] += row.amount;
@@ -142,6 +144,7 @@ export function mount(el, rerender) {
     const a = e.target.closest('[data-assign]'); if (!a || !can('edit')) return;
     const b = bank().find((x) => x.id === a.dataset.assign && x.status === 'unclear');
     drawer(`${t('assign')} · ${b.id}`, `<dl class="kv"><dt>${t('payer')}</dt><dd>${esc(b.payer)}</dd><dt>${t('amount')}</dt><dd>${num(b.amount)} ${t('sum')}</dd><dt>${t('purpose')}</dt><dd>${esc(b.purpose)}</dd></dl>
+      ${DEDUCTION_RE.test(b.purpose || '') ? `<div class="note warn">${icon('alert', 16)}<span>${esc(t('deductionHint'))}</span></div>` : ''}
       ${b.suspect ? `<div class="note">${icon('alert', 16)}<span>${esc(t('suspect', { id: b.suspect }))}</span></div><button class="btn block" id="asDup">${t('markDup')}</button>` : ''}
       <label class="field"><span>${t('society')}</span><select id="asSoc">${societies().map((s) => opt(s.id, `${s.name} — ${regionName(s.region)}`, b.society)).join('')}${directRegions().map((r) => opt(r.id, `${t('to_region')} — ${regionName(r.id)} (36%)`, '')).join('')}</select></label>
       <label class="field"><span>${t("kind")}</span><select id="receiptKind" required><option value="">—</option>${["memberDues","sponsor","grant","aid","loanAid","otherReceipt"].map(k => opt(k,t(k),"")).join("")}</select></label><label class="field"><span>${t('basis')}</span><input id="asBasis" placeholder="Toʻlovchi bilan aniqlashtirildi, xat №…"></label>
@@ -159,6 +162,7 @@ export function mount(el, rerender) {
       if (!field.reportValidity()) return;
       if(isClosed(document.getElementById('asSoc').value,b.month)){toast(t('periodLocked'),'bad');return;}
       const org = byId[document.getElementById('asSoc').value];
+      if (DEDUCTION_RE.test(b.purpose || '') && field.value === 'memberDues') { toast(t('deductionNoSplit'), 'bad'); return; }
       b.kind = field.value; b.status = 'matched';
       if (org.societies) { b.society = ''; b.region = org.id; } // collected directly by the regional association
       else { b.society = org.id; b.region = org.region; }
