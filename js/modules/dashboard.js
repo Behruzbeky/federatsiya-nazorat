@@ -37,8 +37,8 @@ export function render() {
     ${kpi({ label: t('k_overdue'), value: `${short(m.overdueSum)} <small>${t('sum')}</small>`, sub: `${num(m.overdue.length)} ${t('obligation').toLowerCase()}`, ic: 'clock', tone: 'bad', drill: 'transfers?st=problem', d: { now: m.overdueSum, prev: m.prev.overdueSum, good: 'down' } })}
   </div>`;
 
-  const chart = card(t('receiptsByMonth'), `<p class="muted small" style="margin:-8px 0 6px">${t('plan')} / ${t('fact')} · <span class="num drill"${drillAttr(`bank?st=matched&m=${MONTHS - 1}`, `${t('received')} · ${mon(MONTHS - 1)}`)}><span data-k="rcMonth" data-v="${last}">${short(last)}</span> ${t('sum')} — ${mon(MONTHS - 1)}</span> ${delta({ now: last, prev: m.prev.month, id: 'month' })}</p>
-      ${areaChart('rcpt', m.charged.slice(from), m.received.slice(from), labels, { unit: t('sum'), planLabel: t('plan'), drill: (i) => [`bank?st=matched&m=${from + i}`, `${t('received')} · ${mon(from + i)} ${YEAR}`] })}`,
+  const chart = card(t('receiptsByMonth'), `<p class="muted small" style="margin:-8px 0 6px">${t('plan')} / ${t('fact')} · <span class="num drill"${drillAttr(`bank?st=matched&kind=dues&m=${MONTHS - 1}`, `${t('received')} · ${mon(MONTHS - 1)}`)}><span data-k="rcMonth" data-v="${last}">${short(last)}</span> ${t('sum')} — ${mon(MONTHS - 1)}</span> ${delta({ now: last, prev: m.prev.month, id: 'month' })}</p>
+      ${areaChart('rcpt', m.charged.slice(from), m.received.slice(from), labels, { unit: t('sum'), planLabel: t('plan'), drill: (i) => [`bank?st=matched&kind=dues&m=${from + i}`, `${t('received')} · ${mon(from + i)} ${YEAR}`] })}`,
   { actions: segmented('dashRange', [['q', t('m3')], ['h', t('m6')], ['year', String(YEAR)]], f.range) });
 
   const side = card(t('distShare', { m: monFull(MONTHS - 1) }), `<div style="display:flex;gap:16px;align-items:center;flex-wrap:wrap">
@@ -66,7 +66,7 @@ export function render() {
   const confirmed = obs.filter((o) => o.bankDate).length, ordered = obs.filter((o) => o.orderDate).length;
   const steps = [[t('p1'), num(m.total)], [t('p2'), short(m.ch)], [t('p3'), `<span data-k="rc" data-v="${m.rc}">${short(m.rc)}</span>`], [t('p4'), num(obs.length)],
     [t('p5'), num(ordered)], [t('p6'), num(confirmed)], [t('p7'), num(regs.filter((r) => r.submitted).length)], [t('p8'), num(AUDIT.length)]];
-  const DR = ['members', 'fees', 'bank?st=matched', 'transfers?st=all', 'transfers?st=open', 'transfers?st=done', 'reports', 'audit'];
+  const DR = ['members', 'fees', 'bank?st=matched&kind=dues', 'transfers?st=all', 'transfers?st=withOrder', 'transfers?st=withBank', 'reports', 'audit'];
   const pipeline = card(t('pipeline'), `<div class="pipeline">${steps.map(([a, b], i) => (DR[i] === 'audit' && !can('audit') ? `<div>${esc(a)}<b>${b}</b></div>` : `<div class="drill"${drillAttr(DR[i], a)}>${esc(a)}<b>${b}</b></div>`)).join('')}</div>`);
 
   return `<div class="page-h"><div><h1>${t('dashboard')}</h1><p>${esc(S.role.user)} · ${esc(t(S.role.key))} · ${date(TODAY)}</p></div>

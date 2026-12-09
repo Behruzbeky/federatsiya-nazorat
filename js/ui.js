@@ -2,7 +2,10 @@
 import { t, tn, getLang } from './i18n.js';
 
 export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-export const num = (n) => Math.round(n).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
+export const num = (n) => {
+  const r = Math.round((+n || 0) * 100) / 100, [i, d] = Math.abs(r).toFixed(2).split('.');
+  return (r < 0 ? '-' : '') + i.replace(/\B(?=(\d{3})+(?!\d))/g, ' ') + (d === '00' ? '' : (getLang() === 'en' ? '.' : ',') + d);
+};
 export const money = (n) => `${num(n)} <small>${t('sum')}</small>`;
 export function short(n) {
   const a = Math.abs(n);

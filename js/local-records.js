@@ -83,7 +83,7 @@ if (state) {
       for (let k = Math.max(m.startM, savedLen[m.society] ?? 0); k < MONTHS; k++) AGG[m.society].charged[k] += memberRate(m);
     }
     // deadlines of unpaid saved transfers follow the current calendar (a day off added by decree moves them)
-    for (const o of OBLIGATIONS) if (o.allocationId && !o.paid && !['done', 'doneLate', 'voided'].includes(o.status)) o.dueDate = nthWorkday(o.month, o.kind === 'region' ? 3 : 5);
+    for (const o of OBLIGATIONS) if (o.allocationId && !['done', 'doneLate', 'voided'].includes(o.status)) o.dueDate = nthWorkday(o.month, o.kind === 'region' ? 3 : 5);
     for (const o of OBLIGATIONS) refreshDeadline(o); // saved rows carry the overdue days of the day they were saved
     events.push(...(state.events || []));
     AUDIT.unshift(...events);
@@ -152,16 +152,25 @@ export function voidAllocation(a, reason) {
   return true;
 }
 
+function changed() {
+  const changes = {};
+  for (const [name, rows] of Object.entries(tables)) changes[name] = rows.filter(row => baseline[name].get(rowKey(name,row)) !== JSON.stringify(row));
+  return changes;
+}
+let queued = null;
+function flushQueued() {
+  const notes = queued; queued = null;
+  if (!noSave) saveServer('records', JSON.stringify({ ...changed(), agg: AGG, aggYear: YEAR, events }), notes.reverse().join(' · ').slice(0, 250));
+}
 export function saveLocal(event) {
   events.unshift(event);
-  const changes = {};
-  for (const [name, rows] of Object.entries(tables)) {
-    changes[name] = rows.filter(row => baseline[name].get(rowKey(name,row)) !== JSON.stringify(row));
-  }
   if (AUTH.server) { // on the server: everyone sees it; a failed save is reported through 'fn-storage'
-    if (!noSave) saveServer('records', JSON.stringify({ ...changes, agg: AGG, aggYear: YEAR, events }), event && event.text);
+    // every log() of the same click is gathered and sent once, after the click's code has finished
+    if (!queued) { queued = []; queueMicrotask(flushQueued); }
+    queued.push(event && event.text || '');
     return true;
   }
+  const changes = changed();
   try {
     localStorage.setItem(key, JSON.stringify({ ...changes, agg: AGG, aggYear: YEAR, events }));
     if (storageProblem === 'full') storageProblem = null;

@@ -56,7 +56,9 @@ export const obligations = () => cached('o', () => OBLIGATIONS.filter((o) => {
   const soc = t === 'group' ? byId[id].society : id;
   return o.from === soc;
 }));
-export const bank = () => cached('b', () => BANK.filter((b) => { const t = scopeType(); return (!b.society && b.importedBy === S.role.id) || t === 'republic' || (t === 'region' ? b.region === scopeId() : b.society === (t === 'group' ? byId[scopeId()].society : scopeId())); }));
+/** Who owns a receipt that is not assigned yet: the role AND its organisation. */
+export const importOwner = () => `${S.role.id}:${S.role.scope[1] || 'republic'}`;
+export const bank = () => cached('b', () => BANK.filter((b) => { const t = scopeType(); return (!b.society && b.importedBy === importOwner()) || t === 'republic' || (t === 'region' ? b.region === scopeId() : b.society === (t === 'group' ? byId[scopeId()].society : scopeId())); }));
 export const groups = () => cached('g', () => GROUPS.filter((g) => inScope({ region: g.region, society: g.society, group: g.id, id: g.id })));
 export const expenses = () => cached('e', () => EXPENSES.filter((e) => inScope({ region: e.region, society: e.society, group: e.group })));
 export const registers = () => cached('r', () => REGISTERS.filter((r) => { const t = scopeType(); return t === 'republic' || (t === 'region' ? r.region === scopeId() : r.org === (t === 'group' ? byId[scopeId()].society : scopeId())); }));
@@ -116,14 +118,17 @@ export function metrics() {
     const L = received.length - 1, cut = new Date(YEAR, L, 1);
     const pch = ch - charged[L], prc = rc - received[L];
     const pobs = obs.filter((o) => o.dueDate < cut);
-    const pover = obligations().filter((o) => o.dueDate < cut && (['overdue', 'partial', 'unconfirmed'].includes(o.status) || (o.status === 'doneLate' && o.bankDate >= cut)));
+    // balances as they stood at the cut-off: payments made since do not rewrite last month's overdue figure
+    const paidAt = (o) => (o.receipts ? o.receipts.filter((r) => new Date(r.date) < cut && !(r.reversed && new Date(r.reversed.at) < cut)).reduce((s, r) => s + r.amount, 0)
+      : o.bankDate && o.bankDate < cut ? o.paid : 0);
+    const pover = obligations().filter((o) => o.status !== 'voided' && o.dueDate < cut && paidAt(o) < o.amount - 0.005);
     const pregs = regs.filter((r) => r.due < cut);
     const pex = ex.filter((e) => e.date < cut);
     const prev = {
       total: ms.filter((m) => m.joined < cut).length, active: ms.filter((m) => m.status === 'active' && m.joined < cut).length,
       ch: pch, rc: prc, collect: prc / (pch || 1), debt: L > 0 ? totalDebt(L - 1) : 0,
       timely: pobs.filter((o) => o.status === 'done').length / (pobs.length || 1),
-      overdueN: pover.length, overdueSum: pover.reduce((s, o) => s + (o.amount - (o.status === 'doneLate' ? 0 : o.paid)), 0),
+      overdueN: pover.length, overdueSum: pover.reduce((s, o) => s + (o.amount - paidAt(o)), 0),
       registers: pregs.filter((r) => r.submitted && r.submitted <= r.due).length / (pregs.length || 1),
       docs: pex.filter((e) => e.doc).reduce((s, e) => s + e.amount, 0) / (pex.reduce((s, e) => s + e.amount, 0) || 1),
       month: received[L - 1],

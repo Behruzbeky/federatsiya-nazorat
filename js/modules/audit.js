@@ -14,6 +14,8 @@ const shown = (text) => { if (/^\d+(?:\.\d+)?$/.test(text)) return `${t('amount'
 import { F, wire, opt } from './_common.js';
 import { downloadXLSX, printReport } from '../export.js';
 
+/** A transfer confirmed by the bank: the system stores the amount; the starting data its fixed wording. */
+const isBankConfirmation = (a) => a.kind === 'confirm' && (/^\d+(?:\.\d+)?$/.test(a.text) || a.text === 'Toʻlov bank tomonidan tasdiqlandi');
 const KINDS = ['login', 'import', 'confirm', 'order', 'member', 'rule', 'register', 'task'];
 let rows = [];
 export function render() {
@@ -35,7 +37,7 @@ export function render() {
     <div class="grid g4" style="margin-bottom:14px">
       ${kpi({ label: t('total'), value: num(AUDIT.length), sub: t('audit'), ic: 'audit', drill: 'audit' })}
       ${kpi({ label: t('thisMonth'), value: num(today), sub: date(TODAY), ic: 'clock' })}
-      ${kpi({ label: t('bankConf'), value: num(AUDIT.filter((a) => a.kind === 'confirm').length), sub: 'TXN', ic: 'bank', tone: 'ok', drill: 'audit?kind=confirm' })}
+      ${kpi({ label: t('bankConf'), value: num(AUDIT.filter(isBankConfirmation).length), sub: 'TXN', ic: 'bank', tone: 'ok', drill: 'audit?kind=confirm' })}
       ${kpi({ label: t('login'), value: num(AUDIT.filter((a) => a.kind === 'login').length), sub: t('login'), ic: 'lock', drill: 'audit?kind=login' })}
     </div>
     <section class="card"><div class="toolbar"><input class="inp grow" data-f="q" value="${esc(f.q)}" placeholder="${esc(t('search'))}">

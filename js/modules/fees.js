@@ -49,7 +49,7 @@ export function render() {
     </div>
     <div class="grid g-main bank-grid"><section class="card"><header class="card-h"><h3>${t('k_collect')}</h3><div class="card-a" style="overflow-x:auto;max-width:100%">${segmented('feesM', months, f.m)}</div></header>
       ${scopeType() === 'republic' ? `<div class="toolbar"><select class="inp" data-f="region">${opt('', `${t('region')}: ${t('all')}`, f.region)}${REGIONS.map((r) => opt(r.id, regionName(r.id), f.region)).join('')}</select></div>` : ''}
-      ${table(rows, cols, { page: S.pages.fees || 0, id: 'fees', size: 15, rowDrill: (r) => [`bank?st=matched&soc=${r.s.id}&m=${f.m === 'ytd' ? '' : f.m}`, `${r.s.name} · ${f.m === 'ytd' ? t('ytd') : mon(+f.m)}`] })}</section>${tariffs}</div>`;
+      ${table(rows, cols, { page: S.pages.fees || 0, id: 'fees', size: 15, rowDrill: (r) => [`bank?st=matched&kind=dues&soc=${r.s.id}&m=${f.m === 'ytd' ? '' : f.m}`, `${r.s.name} · ${f.m === 'ytd' ? t('ytd') : mon(+f.m)}`] })}</section>${tariffs}</div>`;
 }
 
 export function mount(el, rerender) {

@@ -14,7 +14,7 @@ export function render() {
   const f = F('transfers', { st: 'problem', m: '', kind: '', q: '' });
   const q = (f.q || '').trim().toLowerCase();
   const all = obligations();
-  rows = all.filter((o) => (!f.soc || o.from === f.soc) && (f.st === 'all' || (f.st === 'problem' ? isProblem(o) : f.st === 'open' ? isOpen(o) : o.status === f.st))
+  rows = all.filter((o) => (!f.soc || o.from === f.soc) && (f.st === 'all' || (f.st === 'problem' ? isProblem(o) : f.st === 'open' ? isOpen(o) : f.st === 'withOrder' ? !!o.orderDate : f.st === 'withBank' ? !!o.bankDate : o.status === f.st))
     && (f.m === '' || o.month === +f.m) && (!f.kind || o.kind === f.kind) && (!q || o.id.toLowerCase().includes(q) || orgName(o.from).toLowerCase().includes(q)))
     .sort((a, b) => b.overdueDays - a.overdueDays || b.month - a.month);
   const due = all.filter((o) => o.dueDate < TODAY && o.status !== 'voided');

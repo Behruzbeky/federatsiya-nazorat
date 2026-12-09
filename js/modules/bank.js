@@ -2,7 +2,7 @@ import {receiptActions,mountReceiptActions} from './receipt-work.js';
 import {isClosed, autoAllocate, DUES_RE, DEDUCTION_RE, bulk, addFront} from '../local-records.js';
 import { t, mon } from '../i18n.js';
 import { table, pill, esc, num, short, kpi, date, icon, drawer, closeDrawer, toast, segmented, downloadCSV } from '../ui.js';
-import { bank, S, can, log, resetCache, regionName, societies, scopeType, scopeId } from '../store.js';
+import { bank, S, can, log, resetCache, regionName, societies, scopeType, scopeId, importOwner } from '../store.js';
 import { BANK, SOCIETIES, REGIONS, AGG, MONTHS, byId, YEAR, TODAY, iso } from '../data.js';
 import { F, wire, opt, drillBar } from './_common.js';
 import { downloadXLSX, printReport } from '../export.js';
@@ -10,10 +10,10 @@ import { downloadXLSX, printReport } from '../export.js';
 let rows = [];
 const directRegions = () => scopeType() === 'republic' ? REGIONS : scopeType() === 'region' ? REGIONS.filter((r) => r.id === scopeId()) : [];
 export function render() {
-  const f = F('bank', { st: 'all', q: '', m: '', region: '', soc: '' });
+  const f = F('bank', { st: 'all', q: '', m: '', region: '', soc: '', kind: '' });
   const q = f.q.trim().toLowerCase();
   // scope = role + period/region/society filters; KPIs and the table use the same set, so totals always match
-  const base = bank().filter((b) => (f.m === '' || b.month === +f.m) && (!f.region || b.region === f.region) && (!f.soc || b.society === f.soc));
+  const base = bank().filter((b) => (f.m === '' || b.month === +f.m) && (!f.region || b.region === f.region) && (!f.soc || b.society === f.soc) && (f.kind !== 'dues' || (b.kind ?? 'memberDues') === 'memberDues'));
   rows = base.filter((b) => (f.st === 'all' || b.status === f.st) && (!q || b.id.toLowerCase().includes(q) || b.payer.toLowerCase().includes(q) || (byId[b.society]?.name || t("unclear")).toLowerCase().includes(q)));
   const sum = (st) => base.filter((b) => b.status === st).reduce((s, b) => s + b.amount, 0);
   const cnt = (st) => base.filter((b) => b.status === st).length;
@@ -104,7 +104,7 @@ function importCSV(text) {
     if (+yy !== YEAR || +mm > MONTHS || when > TODAY) return reject(no, id, 'rj_period'); // other year or future-dated
     if (soc && isClosed(soc.id, when.getMonth())) return reject(no, id, 'rj_closed');
     const row = { id, date: when, month: Math.min(MONTHS - 1, Math.max(0, when.getMonth())), amount: amount, payer, account: acc,
-      society: soc?.id || '', region: soc?.region || '', importedBy: S.role.id, purpose, status: 'unclear' };
+      society: soc?.id || '', region: soc?.region || '', importedBy: importOwner(), purpose, status: 'unclear' };
     n++;
     known.add(id); addFront(BANK, row);
     const twin = seen.get(sig(when, amount, acc, payer));

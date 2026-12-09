@@ -3,7 +3,7 @@
 
 // "Today" is the real calendar date. For a rehearsal of another day open the app with ?today=2026-12-25.
 function startDate() {
-  const q = typeof location === 'undefined' ? null : new URLSearchParams(location.search).get('today');
+  const q = typeof location === 'undefined' || AUTH.server ? null : new URLSearchParams(location.search).get('today');
   const m = q && /^(\d{4})-(\d{2})-(\d{2})$/.exec(q);
   const d = m ? new Date(+m[1], +m[2] - 1, +m[3]) : new Date();
   return new Date(d.getFullYear(), d.getMonth(), d.getDate());
@@ -233,6 +233,8 @@ for (const s of SOCIETIES) {
   }
 }
 useRng(false);
+// a member whose joining date is still ahead of today is not a member yet: the sample never shows the future
+for (const m of MEMBERS) if (m.joined > TODAY) m.joined = new Date(TODAY);
 for (const g of GROUPS) {
   const m = MEMBERS.find((x) => x.group === g.id && x.status === 'active');
   g.head = m ? m.name.split(' ').slice(0, 2).join(' ') : '—';
@@ -383,6 +385,8 @@ for (let m = 0; m < MONTHS; m++) {
   }
 }
 
+// nothing is submitted after today
+for (const r of REGISTERS) if (r.submitted && r.submitted > TODAY) { r.submitted = null; r.ver = 0; }
 /* ---------- Support group expenses ---------- */
 export const EXPENSES = [];
 const EXP = ['Tushuntirish varaqalari chop etish', 'Iste’molchilar uchun seminar', 'Bozor monitoringi (transport)', 'Ofis jihozlari', 'Huquqiy maslahat kuni', 'Aloqa xizmatlari'];

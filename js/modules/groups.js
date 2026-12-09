@@ -2,7 +2,7 @@ import { allocations } from '../local-records.js';
 import { t } from '../i18n.js';
 import { table, esc, num, short, kpi, date, icon, drawer, pill, bar, pct } from '../ui.js';
 import { groups, societies, members, expenses, S, orgName, regionName } from '../store.js';
-import { memberRate, memberDebt, byId, AGG, MEMBERS } from '../data.js';
+import { memberRate, memberDebt, byId, AGG, MEMBERS, SOCIETIES } from '../data.js';
 import { wire, F, drillBar } from './_common.js';
 import { downloadXLSX, printReport } from '../export.js';
 
@@ -23,13 +23,23 @@ export function groupPools() {
 }
 function build() {
   const fees = {}; const cnt = {}; const socFees = {};
-  for (const m of members()) { fees[m.group] = (fees[m.group] || 0) + m.paid * memberRate(m); cnt[m.group] = (cnt[m.group] || 0) + 1; }
-  for (const m of MEMBERS) socFees[m.society] = (socFees[m.society] || 0) + m.paid * memberRate(m); // weights over the WHOLE society
+  const paidBy = (m) => m.paid * memberRate(m) + (m.payrollCredit || 0);
+  for (const m of members()) { fees[m.group] = (fees[m.group] || 0) + paidBy(m); cnt[m.group] = (cnt[m.group] || 0) + 1; }
+  const allFees = {};
+  for (const m of MEMBERS) { socFees[m.society] = (socFees[m.society] || 0) + paidBy(m); allFees[m.group] = (allFees[m.group] || 0) + paidBy(m); } // weights over the WHOLE society
   const pool = groupPools();
+  // largest remainder: the groups of a society always receive the whole pool, not the pool minus rounding
+  const share = {};
+  for (const s of SOCIETIES) {
+    const P = pool[s.id] || 0, tot = socFees[s.id] || 0;
+    const parts = s.groups.map((g) => { const x = tot ? P * (allFees[g] || 0) / tot : 0; return { g, base: Math.floor(x), frac: x - Math.floor(x) }; });
+    let rest = tot ? P - parts.reduce((n, p) => n + p.base, 0) : 0;
+    for (const p of parts.slice().sort((a, b) => b.frac - a.frac || (a.g < b.g ? -1 : 1))) { share[p.g] = p.base + (rest > 0 ? 1 : 0); if (rest > 0) rest--; }
+  }
   const ex = {}; const exDoc = {};
   for (const e of expenses()) { ex[e.group] = (ex[e.group] || 0) + e.amount; if (e.doc) exDoc[e.group] = (exDoc[e.group] || 0) + e.amount; }
   rows = groups().map((g) => {
-    const alloc = Math.floor((pool[g.society] || 0) * (fees[g.id] || 0) / (socFees[g.society] || 1));
+    const alloc = share[g.id] || 0;
     const spent = ex[g.id] || 0;
     return { g, n: cnt[g.id] || 0, fees: fees[g.id] || 0, alloc, spent, bal: alloc - spent, docs: (exDoc[g.id] || 0) / ((ex[g.id] || 0) || 1) };
   });
