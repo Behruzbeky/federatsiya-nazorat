@@ -4,7 +4,7 @@ assets/logo.webp
 # python
 __pycache__/
 *.pyc
-# env / secrets (future Supabase wiring)
+# env / secrets (the server's config.php never lives in the repo)
 .env
 .env.*
 *.key

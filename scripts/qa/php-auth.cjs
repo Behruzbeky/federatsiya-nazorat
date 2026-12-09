@@ -35,6 +35,7 @@ const sql = (q) => execFileSync(MYSQL, ['-ufn', '-pfnpass', '-h127.0.0.1', '-P33
     p.on('pageerror', (e) => errs.push(e.message));
     const err = async () => { await p.waitForSelector('#lgErr:not([hidden])', { timeout: 6000 }); return p.locator('#lgErr').innerText(); };
     const submit = () => p.click('#loginForm [type=submit]');
+    const logoutWait = async () => { await Promise.all([p.waitForEvent('load'), p.click('[data-action=logout]')]); await p.waitForSelector('[name=email]'); };
     const creds = async (e, pw) => { await p.fill('[name=email]', e); await p.fill('[name=password]', pw); await submit(); };
     const enrolAndIn = async (e, pw, newPw) => {
       await creds(e, pw); await p.waitForSelector('.mfa-qr'); const sec = (await p.locator('code.mono').innerText()).trim();
@@ -67,18 +68,29 @@ const sql = (q) => execFileSync(MYSQL, ['-ufn', '-pfnpass', '-h127.0.0.1', '-P33
     await p.selectOption('#accNew [name=role]', 'acc'); await p.selectOption('#accNew [name=scope]', 'R10-S1'); await p.click('#accNew [type=submit]');
     await p.waitForSelector('.acc-pw'); const tmp = (await p.locator('.acc-pw').innerText()).trim(); ok(/^([A-Za-z2-9]{4}-){3}[A-Za-z2-9]{4}$/.test(tmp), 'new user: temporary password shown once');
     await p.click('[data-acc=close]'); await p.waitForTimeout(400);
+    // shared data on the server: a holiday added by the administrator
+    await p.fill('#holAdd [name=d]', '2026-12-28'); await p.click('#holAdd button'); await p.waitForTimeout(2500); await p.waitForSelector('#holAdd');
+    ok((await p.locator('.card', { hasText: '28.12.2026' }).count()) > 0 && sql("SELECT doc FROM fn_state WHERE part = 'holidays'").includes('2026-12-28'), 'holiday saved in MySQL and shown after reload');
+    ok(sql("SELECT kind FROM fn_audit WHERE kind LIKE 'data.%'").includes('data.holidays'), 'data change written to the audit log');
+    ok(+sql('SELECT COUNT(*) FROM fn_state_history').trim() >= 1, 'replaced versions kept in history');
     await p.fill('#accNew [name=full_name]', 'Dup'); await p.fill('#accNew [name=email]', 'acc@nazorat.test'); await p.selectOption('#accNew [name=role]', 'head'); await p.click('#accNew [type=submit]');
     await p.waitForSelector('.toast'); ok((await p.locator('.toast').last().innerText()).includes('уже есть'), 'duplicate e-mail refused');
     ok((await p.locator('#accounts tbody tr').count()) === 2, 'list shows both accounts');
-    await p.click('[data-action=logout]'); await p.waitForSelector('[name=email]');
+    await logoutWait();
 
     // the new person: temporary password -> 2FA -> own password; no admin powers
     const usec = await enrolAndIn('acc@nazorat.test', tmp, 'Rahimova-Own-Pass-1');
     ok((await p.locator('#top').innerText()).includes('Rahimova'), 'accountant signed in with own password');
     await p.evaluate(() => { location.hash = '#/settings'; }); await p.waitForTimeout(600); ok(await p.locator('#accounts').count() === 0, 'accountant: no user administration');
+    ok((await p.locator('.card', { hasText: '28.12.2026' }).count()) > 0, 'accountant sees the holiday the administrator saved (shared server data)');
+    const ver = await p.evaluate(() => fetch('/api/state').then((r) => r.json()).then((d) => d.version));
+    const st = (part, doc, base) => p.evaluate((a) => fetch('/api/state', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-FN': '1' }, body: JSON.stringify(a) }).then((r) => r.status), { part, doc, base });
+    ok(await st('holidays', '{}', ver) === 403, 'accountant cannot change the holiday calendar');
+    ok(await st('records', '{"events":[]}', ver - 1) === 409, 'save on top of an old version refused (no lost updates)');
+    ok(await st('records', '{"members":[],"events":[]}', ver) === 200, 'accountant saves records');
     ok((await p.evaluate(() => fetch('/api/admin/users').then((r) => r.status))) === 403, 'admin API refused to the accountant');
     await p.reload(); await p.waitForSelector('.page'); ok((await p.locator('#top').innerText()).includes('Rahimova'), 'reload keeps the session');
-    await p.click('[data-action=logout]'); await p.waitForSelector('[name=email]'); await p.reload(); await p.waitForTimeout(700);
+    await logoutWait(); await p.reload(); await p.waitForTimeout(700);
     ok(await p.locator('[name=email]').isVisible(), 'after sign-out a reload shows sign-in');
     // the same 2FA code cannot be used twice
     const used = totp(usec); await creds('acc@nazorat.test', 'Rahimova-Own-Pass-1'); await p.waitForSelector('[name=code]');
@@ -94,14 +106,14 @@ const sql = (q) => execFileSync(MYSQL, ['-ufn', '-pfnpass', '-h127.0.0.1', '-P33
     const row = p.locator('#accounts tbody tr', { hasText: 'acc@nazorat.test' });
     await row.locator('[data-acc^="reset2:"]').click(); await row.locator('[data-acc^="reset2:"]').click(); await p.waitForSelector('.acc-pw');
     const tmp2 = (await p.locator('.acc-pw').innerText()).trim(); await p.click('[data-acc=close]');
-    await p.click('[data-action=logout]'); await p.waitForSelector('[name=email]');
+    await logoutWait();
     await creds('acc@nazorat.test', tmp2); await p.waitForSelector('.mfa-qr'); ok(true, 'after reset with 2FA: unlocked, new temporary password, phone app set up again');
     await p.click('[data-auth=cancel]'); await p.waitForSelector('[name=email]');
     await enrolAndIn2b(); async function enrolAndIn2b() { await creds('admin@nazorat.test', 'Bosh-Nazorat-2026x'); await p.waitForSelector('[name=code]'); await p.waitForTimeout(31000); await p.fill('[name=code]', totp(asec, 30000)); await submit(); await p.waitForSelector('.page'); }
     await p.evaluate(() => { location.hash = '#/settings'; }); await p.waitForSelector('#accounts tbody tr');
     await p.locator('#accounts tbody tr', { hasText: 'acc@nazorat.test' }).locator('[data-acc^="off:"]').click(); await p.waitForTimeout(600);
     ok((await p.locator('#accounts tbody tr', { hasText: 'acc@nazorat.test' }).innerText()).includes('Отключ'), 'switched off in the list');
-    await p.click('[data-action=logout]'); await p.waitForSelector('[name=email]');
+    await logoutWait();
     await creds('acc@nazorat.test', tmp2); ok((await err()).length > 10, 'switched-off account cannot sign in');
 
     // audit journal: every entry chained with HMAC

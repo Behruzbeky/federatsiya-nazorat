@@ -1,4 +1,4 @@
 # Server scripts and configs must keep Unix line endings even when edited on Windows
 *.sh text eol=lf
 deploy/* text eol=lf
-supabase/*.sql text eol=lf
+server/php/*.php text eol=lf

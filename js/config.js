@@ -1,5 +1,4 @@
-// Where the app signs in.
-//   server: false            local development and tests only (pick a role; never published)
-//   server: true, api: 'php' shared hosting: PHP + MySQL behind /api (written by scripts/deploy-shared.py)
-//   server: true, api: 'supabase', anonKey  the VPS (written by deploy/04-deploy-app.sh)
-export const AUTH = { server: false, api: 'supabase', anonKey: '' };
+// server: true  the published site: real sign-in and data on this site's server (PHP + MySQL behind /api).
+//               scripts/deploy-shared.py publishes this file with server: true.
+// server: false local development and automated tests only (pick a role, sample data); never published.
+export const AUTH = { server: false };

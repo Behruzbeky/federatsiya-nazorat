@@ -9,7 +9,7 @@ The published js/config.js switches the app to real sign-in (no role picker).
 
 Settings (environment): FTP_HOST (default istemol.uz), FTP_DIR (default domains/nazorat.istemol.uz/public_html),
 SITE_URL (default https://nazorat.istemol.uz). Only the published app files are uploaded (whitelist below);
-deploy/, supabase/, scripts/ and git data never leave this computer. Files on the server that we did not
+scripts/ and git data never leave this computer. Files on the server that we did not
 upload are reported, not deleted. Exit code 1 if any published file differs from the local copy.
 """
 import base64, ftplib, hashlib, io, json, os, secrets, ssl, sys, urllib.parse, urllib.request, pathlib, time
@@ -24,7 +24,7 @@ TREES = ['css', 'js', 'assets']
 SKIP = {'logo-source.jpg'}  # large source image, not used by the app
 PRIVATE = 'fn-nazorat'      # in the account's home, outside every web root
 PANEL = os.environ.get('PANEL_URL', 'https://web4.webspace.uz:2222')
-CONFIG_JS = b"// Published by scripts/deploy-shared.py: real sign-in on this site's PHP server.\nexport const AUTH = { server: true, api: 'php' };\n"
+CONFIG_JS = b"// Published by scripts/deploy-shared.py: real sign-in and data on this site's server.\nexport const AUTH = { server: true };\n"
 
 def files():
     """(served path, bytes) for everything published under public_html."""
@@ -35,7 +35,7 @@ def files():
                 rel = p.relative_to(ROOT).as_posix()
                 out.append((rel, CONFIG_JS if rel == 'js/config.js' else p.read_bytes()))
     out.append(('api/index.php', (ROOT / 'server/php/index.php').read_bytes()))
-    out.append(('.htaccess', (ROOT / 'deploy/shared-hosting/htaccess').read_bytes()))
+    out.append(('.htaccess', (ROOT / 'server/htaccess').read_bytes()))
     return out
 
 def put(ftp, rel, data):

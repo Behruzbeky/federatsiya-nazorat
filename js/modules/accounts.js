@@ -13,7 +13,7 @@ const errKey = { email_exists: 'acc_errExists', bad_email: 'acc_errEmail', bad_n
 
 let api = null;
 export async function mount(box) {
-  api ||= (await import('../auth-php.js')).admin;
+  api ||= (await import('../auth.js')).admin;
   const draw = async () => {
     let users;
     try { users = await api.users(); } catch (e) { box.innerHTML = card(t('acc_title'), `<p class="bad-text">${esc(t('err_server'))}</p>`); return; }

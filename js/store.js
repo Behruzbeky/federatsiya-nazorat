@@ -2,6 +2,7 @@ import { saveLocal } from './local-records.js';
 // Session state, role-based scope and derived metrics.
 import { REGIONS, SOCIETIES, GROUPS, MEMBERS, AGG, OBLIGATIONS, BANK, REGISTERS, EXPENSES, AUDIT, MONTHS, TODAY, byId, workdaysBetween, isProblem } from './data.js';
 import { getLang } from './i18n.js';
+import { AUTH } from './config.js';
 
 // perms: view, edit (enter financial data), approve, audit, admin
 export const ROLES = [
@@ -148,7 +149,7 @@ export function ranking() {
 }
 
 export function log(kind, text, obj, basis = '—') {
-  AUDIT.unshift({ at: new Date(), user: `${S.role.user} (${S.role.id})`, kind, text, obj, basis, ip: '10.12.0.1' });
+  AUDIT.unshift({ at: new Date(), user: `${S.role.user} (${S.role.id})`, kind, text, obj, basis, ip: AUTH.server ? '' : '10.12.0.1' }); // the server records the real address
   saveLocal(AUDIT[0]);
 }
 export const overdueDaysNow = (o) => workdaysBetween(o.dueDate, TODAY);

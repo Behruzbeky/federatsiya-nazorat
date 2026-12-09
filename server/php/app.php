@@ -9,7 +9,8 @@
 // Every state-changing request needs the X-FN header (a cross-site page cannot send it without CORS, which we never allow).
 declare(strict_types=1);
 
-const FN_SCHEMA = 1;
+const FN_SCHEMA = 3;
+const STATE_MAX = 8000000;   // bytes of one saved part of the working data
 const IDLE = 1800;            // 30 min without requests ends the session
 const ABSOLUTE = 43200;       // 12 h at most
 const PW_STAGE = 600;         // 10 min to finish 2FA after the password
@@ -53,6 +54,12 @@ function migrate(PDO $pdo): void {
     created_at DATETIME NOT NULL, last_seen DATETIME NOT NULL, ip VARCHAR(45) NOT NULL, ua VARCHAR(200) NOT NULL,
     INDEX (user_id), FOREIGN KEY (user_id) REFERENCES fn_users(id) ON DELETE CASCADE) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
   $pdo->exec("CREATE TABLE IF NOT EXISTS fn_attempts (ip VARCHAR(45) NOT NULL, at DATETIME NOT NULL, INDEX (ip, at)) ENGINE=InnoDB");
+  // the working data everyone shares: 'records' (entries made in the system) and 'holidays' (calendar edits),
+  // each a JSON document, with one version number for optimistic locking
+  $pdo->exec("CREATE TABLE IF NOT EXISTS fn_state (part VARCHAR(16) PRIMARY KEY, doc LONGTEXT NOT NULL, updated_at DATETIME NOT NULL, updated_by INT NULL) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+  $pdo->exec("INSERT IGNORE INTO fn_meta (k, v) VALUES ('state_version', '0')");
+  // every replaced version is kept: any overwrite can be seen and rolled back by the administrator
+  $pdo->exec("CREATE TABLE IF NOT EXISTS fn_state_history (id BIGINT AUTO_INCREMENT PRIMARY KEY, part VARCHAR(16) NOT NULL, version INT NOT NULL, doc LONGTEXT NOT NULL, saved_at DATETIME NOT NULL, saved_by INT NULL, INDEX (part, id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
   $pdo->exec("CREATE TABLE IF NOT EXISTS fn_audit (
     id BIGINT AUTO_INCREMENT PRIMARY KEY, at DATETIME(6) NOT NULL, user_id INT NULL, kind VARCHAR(40) NOT NULL,
     object VARCHAR(190) NULL, basis VARCHAR(255) NULL, ip VARCHAR(45) NULL, prev_hash CHAR(64) NULL, hash CHAR(64) NOT NULL) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
@@ -170,7 +177,7 @@ if ($method !== 'GET' && ($_SERVER['HTTP_X_FN'] ?? '') !== '1') fail(403, 'bad_r
 $host = $_SERVER['HTTP_HOST'] ?? '';
 $scheme = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') ? 'https' : 'http'; // the site itself forces https; plain http is the local test server
 if (isset($_SERVER['HTTP_ORIGIN']) && $_SERVER['HTTP_ORIGIN'] !== $scheme . '://' . $host) fail(403, 'bad_origin');
-$raw = file_get_contents('php://input', false, null, 0, 20000) ?: '';
+$raw = file_get_contents('php://input', false, null, 0, $path === '/state' ? STATE_MAX + 4096 : 20000) ?: '';
 $body = $raw !== '' ? json_decode($raw, true) : [];
 if (!is_array($body)) fail(400, 'bad_json');
 
@@ -258,6 +265,38 @@ try {
     if ($r === 'gone') { cookie('', 0); fail(401, 'no_session'); }
     if ($r === 'bad') fail(422, 'mfa_verification_failed');
     out(200, ['ok' => true]);
+  }
+
+  /* ---------- working data (shared by all signed-in people) ---------- */
+  if ($method === 'GET' && $path === '/state') {
+    need('full');
+    // version and documents read together, under the same lock the writers take: they always match
+    $d = tx(function () {
+      $v = (int)q("SELECT v FROM fn_meta WHERE k = 'state_version' LOCK IN SHARE MODE")->fetchColumn();
+      $parts = []; foreach (q('SELECT part, doc FROM fn_state')->fetchAll() as $r) $parts[$r['part']] = $r['doc'];
+      return ['version' => $v, 'records' => $parts['records'] ?? null, 'holidays' => $parts['holidays'] ?? null];
+    });
+    out(200, $d);
+  }
+  if ($method === 'POST' && $path === '/state') {
+    $s = need('full');
+    // people who enter or approve data; the auditor and support-group heads only read
+    if (!in_array($s['role'], ['head', 'fin', 'region', 'chair', 'acc', 'admin'], true)) fail(403, 'forbidden');
+    $part = (string)($body['part'] ?? ''); $doc = $body['doc'] ?? null; $base = (int)($body['base'] ?? -1);
+    if (!in_array($part, ['records', 'holidays'], true) || !is_string($doc) || strlen($doc) > STATE_MAX || !is_array(json_decode($doc, true))) fail(422, 'bad_request');
+    if ($part === 'holidays' && $s['role'] !== 'admin') fail(403, 'forbidden');
+    $note = mb_substr(trim((string)($body['note'] ?? '')), 0, 250);
+    $v = tx(function () use ($s, $part, $doc, $base, $note) {
+      $v = (int)q("SELECT v FROM fn_meta WHERE k = 'state_version' FOR UPDATE")->fetchColumn();
+      if ($base !== $v) return -$v - 1; // someone saved in between: the caller must reload first
+      q('INSERT INTO fn_state_history (part, version, doc, saved_at, saved_by) SELECT part, ?, doc, updated_at, updated_by FROM fn_state WHERE part = ?', [$v, $part]);
+      q('INSERT INTO fn_state (part, doc, updated_at, updated_by) VALUES (?,?,?,?) ON DUPLICATE KEY UPDATE doc = VALUES(doc), updated_at = VALUES(updated_at), updated_by = VALUES(updated_by)', [$part, $doc, now(), $s['id']]);
+      q("UPDATE fn_meta SET v = ? WHERE k = 'state_version'", [(string)($v + 1)]);
+      audit((int)$s['id'], 'data.' . $part, $s['email'], $note !== '' ? $note : null);
+      return $v + 1;
+    });
+    if ($v < 0) out(409, ['error' => 'conflict', 'version' => -$v - 1]);
+    out(200, ['version' => $v]);
   }
 
   if ($method === 'GET' && $path === '/me') { $s = need('full', false); out(200, me($s)); }

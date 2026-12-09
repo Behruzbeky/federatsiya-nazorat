@@ -4,6 +4,7 @@ import { icon, esc, segmented, syncSegments, closeDrawer, themeBtn, toast } from
 import { storageProblem, resetDemo } from './local-records.js';
 import { S, ROLES, metrics, bank, members, societies, resetCache, log, orgName, regionName, can } from './store.js';
 import { AUTH } from './config.js';
+import { STATE } from './server-state.js';
 
 const $ = (s) => document.querySelector(s);
 const ALL_NAV = ['dashboard', 'members', 'fees', 'bank', 'distribution', 'transfers', 'groups', 'contacts', 'reconciliation', 'reports', 'alerts', 'audit', 'settings'];
@@ -102,7 +103,7 @@ function serverLogin() {
     if ($('#lgErr')) $('#lgErr').hidden = true; // an old message must not stand in for the new answer
     busy(true);
     try {
-      auth ||= await import(AUTH.api === 'php' ? './auth-php.js' : './auth.js');
+      auth ||= await import('./auth.js');
       if (flow.step === 'creds') {
         const st = await auth.signIn(v.email.trim(), v.password);
         if (st.step === 'done') return await finishLogin(false);
@@ -128,10 +129,9 @@ function serverLogin() {
 }
 async function restoreServerSession() {
   try {
-    auth = await import(AUTH.api === 'php' ? './auth-php.js' : './auth.js');
-    if (await auth.isDuplicateTab()) { $('#login').hidden = false; showErr(t('dupTab')); return; }
+    auth = await import('./auth.js');
     await auth.refresh(); if (auth.aal() !== 'aal2') throw new Error(); await finishLogin(true); }
-  catch (e) { await Promise.resolve(auth?.signOut()).catch(() => {}); $('#login').hidden = false; if (e && e.code === 'no_profile') showErr(e); }
+  catch (e) { if (e?.status !== 401) await Promise.resolve(auth?.signOut()).catch(() => {}); $('#login').hidden = false; if (e && e.code === 'no_profile') showErr(e); }
   if (!S.role) $('#login').hidden = false;
 }
 // sign out after 30 minutes without keyboard, mouse or touch activity
@@ -140,11 +140,20 @@ let idleAt = Date.now();
 // (also part-way through signing in: an MFA-verified session waiting on the new-password step must not stay open)
 setInterval(() => {
   if (!AUTH.server || Date.now() - idleAt <= 30 * 60e3 || (!S.role && flow.step === 'creds')) return;
+  try { sessionStorage.setItem('fn.idle', '1'); } catch (e) { /* ignore */ }
   logout(); stepCreds(); toast(t('idleOut'), 'warn');
 }, 30e3);
 document.addEventListener('fn-auth-lost', () => { if (S.role || flow.step !== 'creds') { logout(); stepCreds(); toast(t('sessionLost'), 'bad'); } });
 
 function enter(role, restored = false) {
+  // the shared data is loaded with the page; right after signing in it was not available yet, so load the page again
+  if (AUTH.server && !STATE) {
+    let tried = true; try { tried = sessionStorage.getItem('fn.reloaded') === '1'; sessionStorage.setItem('fn.reloaded', '1'); } catch (e) { tried = true; /* no guard possible: no reload */ }
+    if (!tried) { location.reload(); return; }
+    try { sessionStorage.removeItem('fn.reloaded'); } catch (e) { /* ignore */ }
+    $('#login').hidden = false; showErr(t('dataNotLoaded')); return;
+  }
+  try { sessionStorage.removeItem('fn.reloaded'); } catch (e) { /* ignore */ }
   S.role = role; resetCache(); idleAt = Date.now();
   // demo: the picked role is remembered for this tab; server: the refresh token restores the session instead
   if (!AUTH.server) try { sessionStorage.setItem('fn.role', role.id); } catch (e) { /* ignore */ }
@@ -154,7 +163,13 @@ function enter(role, restored = false) {
   route();
 }
 function logout() {
-  if (AUTH.server && auth) { Promise.resolve(auth.signOut({ logAudit: !!S.role })).catch(() => toast(t('logoutFailed'), 'bad')); flow = { step: 'creds' }; }
+  if (AUTH.server && auth) {
+    // the page is loaded again after the server ends the session, so no data stays in memory; until then nothing is shown
+    const signedIn = !!S.role; S.role = null; flow = { step: 'creds' };
+    $('#app').hidden = true; closeDrawer(); document.body.classList.remove('in-app');
+    if (signedIn) { history.replaceState(null, '', location.pathname); Promise.resolve(auth.signOut()).then(() => location.reload(), () => { $('#login').hidden = false; applyStatic(); toast(t('logoutFailed'), 'bad'); }); return; }
+    Promise.resolve(auth.signOut()).catch(() => {});
+  }
   S.role = null; try { sessionStorage.removeItem('fn.role'); } catch (e) { /* ignore */ }
   $('#app').hidden = true; $('#login').hidden = false; document.body.classList.remove('in-app');
   closeDrawer(); applyStatic(); history.replaceState(null, '', location.pathname);
@@ -294,14 +309,17 @@ function wire() {
 
 applyStatic(); wireLogin(); wire();
 if (storageProblem === 'corrupt') toast(t('storageCorrupt'), 'bad');
+try { if (sessionStorage.getItem('fn.idle')) { sessionStorage.removeItem('fn.idle'); toast(t('idleOut'), 'warn'); } } catch (e) { /* ignore */ }
 try { if (sessionStorage.getItem('fn.reset')) { sessionStorage.removeItem('fn.reset'); toast(t('resetDone')); } } catch (e) { /* ignore */ }
-document.addEventListener('fn-storage', () => toast(t('storageFull'), 'bad'));
+document.addEventListener('fn-storage', (e) => {
+  if (e.detail === 'conflict') { toast(t('dataConflict'), 'warn'); setTimeout(() => location.reload(), 4000); }
+  else toast(t(e.detail === 'server' ? 'saveFailed' : 'storageFull'), 'bad');
+});
 // segment indicators are measured in px — re-measure once Poppins has loaded
 if (document.fonts) document.fonts.ready.then(() => syncSegments());
 let saved = null;
 try { saved = sessionStorage.getItem('fn.role'); } catch (e) { /* ignore */ }
-let hasAuth = false; try { hasAuth = !!sessionStorage.getItem('fn.auth'); } catch (e) { /* ignore */ }
-if (AUTH.server) { if (hasAuth || AUTH.api === 'php') restoreServerSession(); else $('#login').hidden = false; } // php: the session cookie is invisible to the page
+if (AUTH.server) restoreServerSession(); // the session cookie is invisible to the page: ask the server
 else if (saved && ROLES.find((r) => r.id === saved)) enter(ROLES.find((r) => r.id === saved), true);
 else $('#login').hidden = false;
 // warm the dashboard module while the user is on the login screen

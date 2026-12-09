@@ -45,13 +45,19 @@ const FIXED = ['01-01', '03-08', '03-21', '05-09', '09-01', '10-01', '12-08', '1
 const MOVABLE = ['2026-03-20', '2026-05-27', '2026-05-28', '2026-05-29', '2026-08-31'];
 // Not announced yet: astronomical estimates, to be confirmed by the Muslim Board / decree and corrected in Settings.
 export const PROVISIONAL = ['2027-03-09', '2027-05-16'];
+import { STATE, saveServer } from './server-state.js';
+import { AUTH } from './config.js';
 const ADMIN_KEY = 'fn.holidays';
 /** Holidays entered or removed by the administrator: { add: [iso], remove: [iso] } */
 export const HOLIDAY_EDITS = (() => {
-  try { const v = JSON.parse(localStorage.getItem(ADMIN_KEY) || '{}'); return { add: Array.isArray(v.add) ? v.add : [], remove: Array.isArray(v.remove) ? v.remove : [] }; }
+  try { const v = JSON.parse((AUTH.server ? STATE && STATE.holidays : localStorage.getItem(ADMIN_KEY)) || '{}'); return { add: Array.isArray(v.add) ? v.add : [], remove: Array.isArray(v.remove) ? v.remove : [] }; }
   catch (e) { return { add: [], remove: [] }; }
 })();
-export function saveHolidayEdits(edits) { try { localStorage.setItem(ADMIN_KEY, JSON.stringify(edits)); return true; } catch (e) { return false; } }
+/** Server: resolves to true once saved. Local development: saved in this browser. */
+export function saveHolidayEdits(edits) {
+  if (AUTH.server) return STATE ? saveServer('holidays', JSON.stringify(edits), 'Bayram kunlari oʻzgartirildi') : Promise.resolve(false);
+  try { localStorage.setItem(ADMIN_KEY, JSON.stringify(edits)); return Promise.resolve(true); } catch (e) { return Promise.resolve(false); }
+}
 const isoOf = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 /** iso date -> { kind: 'fixed' | 'movable' | 'provisional' | 'admin' | 'transfer', of?: iso } */
 export const HOLIDAY_INFO = new Map();

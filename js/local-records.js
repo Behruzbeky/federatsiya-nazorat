@@ -1,3 +1,5 @@
+import { STATE, saveServer } from './server-state.js';
+import { AUTH } from './config.js';
 import { nextCardNumber, distribute, MEMBERS, BANK, AGG, OBLIGATIONS, AUDIT, nthWorkday, iso, refreshDeadline } from './data.js';
 
 export const allocations = [];
@@ -42,11 +44,13 @@ function valid(state) {
   return true;
 }
 function setAside(raw) {
+  if (AUTH.server) { storageProblem = 'corrupt'; noSave = true; return; } // never overwrite the server copy with sample data
   try { localStorage.setItem(key + '.broken', raw); localStorage.removeItem(key); } catch (e) { /* storage unavailable */ }
   storageProblem = 'corrupt';
 }
-let raw = null, state = null;
-try { raw = localStorage.getItem(key); } catch (e) { /* storage blocked */ }
+let raw = null, state = null, noSave = false;
+if (AUTH.server) { raw = STATE ? STATE.records : null; if (!STATE) noSave = true; } // no server data: show, never save
+else try { raw = localStorage.getItem(key); } catch (e) { /* storage blocked */ }
 if (raw) {
   try { state = JSON.parse(raw, revive); } catch (e) { state = null; }
   if (!valid(state)) { setAside(raw); state = null; }
@@ -74,7 +78,7 @@ if (state) {
   } catch (e) {
     // half-applied copy: set it aside and start again from the clean demo data
     setAside(raw);
-    location.reload();
+    if (!AUTH.server) location.reload();
   }
 }
 
@@ -141,6 +145,10 @@ export function saveLocal(event) {
   const changes = {};
   for (const [name, rows] of Object.entries(tables)) {
     changes[name] = rows.filter(row => baseline[name].get(rowKey(name,row)) !== JSON.stringify(row));
+  }
+  if (AUTH.server) { // on the server: everyone sees it; a failed save is reported through 'fn-storage'
+    if (!noSave) saveServer('records', JSON.stringify({ ...changes, agg: AGG, events }), event && event.text);
+    return true;
   }
   try {
     localStorage.setItem(key, JSON.stringify({ ...changes, agg: AGG, events }));
