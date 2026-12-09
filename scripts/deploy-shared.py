@@ -38,6 +38,8 @@ def files():
     out.append(('.htaccess', (ROOT / 'server/htaccess').read_bytes()))
     return out
 
+def sha(b): return hashlib.sha256(b).hexdigest()
+
 def put(ftp, rel, data):
     ftp.storbinary(f'STOR {rel}.part', io.BytesIO(data))
     ftp.rename(f'{rel}.part', rel)  # readers never see a half-written file
@@ -82,7 +84,10 @@ def init():
     ftp.quit()
     body = urllib.parse.urlencode({'action': 'create', 'name': short, 'user': short, 'passwd': cfg['db_pass'], 'passwd2': cfg['db_pass']}).encode()
     auth = base64.b64encode(f"{user}:{os.environ['FTP_PASS']}".encode()).decode()
-    r = urllib.request.urlopen(urllib.request.Request(PANEL + '/CMD_API_DATABASES', data=body, headers={'Authorization': 'Basic ' + auth}), timeout=60).read()
+    try:
+        r = urllib.request.urlopen(urllib.request.Request(PANEL + '/CMD_API_DATABASES', data=body, headers={'Authorization': 'Basic ' + auth}), timeout=60).read()
+    except urllib.error.HTTPError as e:  # the panel answers 500 when the database already exists (a resumed run)
+        r = f'error=1&text=HTTP {e.code}'.encode()
     res = urllib.parse.parse_qs(r.decode('cp1251', 'replace'))
     print('database:', 'created' if res.get('error', ['1'])[0] == '0' else f"not created now ({(res.get('text') or ['?'])[0]}); continuing in case it already exists")
     if publish(): return 1
