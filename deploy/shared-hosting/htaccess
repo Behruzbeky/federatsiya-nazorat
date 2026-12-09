@@ -12,9 +12,8 @@ RewriteCond %{REQUEST_URI} !(^/$|\.(html|js|css|png|webp|jpg|woff2?|ttf|svg|ico|
 RewriteRule ^ - [F]
 
 <IfModule mod_headers.c>
-  Header always set Strict-Transport-Security "max-age=31536000"
+  # the host already sends HSTS and X-Frame-Options; frame-ancestors below is the clickjacking guard
   Header always set X-Content-Type-Options "nosniff"
-  Header always set X-Frame-Options "DENY"
   Header always set Referrer-Policy "no-referrer"
   Header always set Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=()"
   Header always set Cross-Origin-Opener-Policy "same-origin"
