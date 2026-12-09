@@ -252,7 +252,7 @@ body.in-app .glow { opacity: calc(.14 * var(--glow-op)); }
   .main { padding: 10px 10px 96px; } .top { top: 10px; padding: 0 8px 0 14px; }
   .searchbox { width: 40px; padding: 0 11px; } .searchbox:focus-within { width: calc(100vw - 120px); position: absolute; right: 8px; z-index: 3; background: var(--pop); } .searchbox kbd { display: none; }
   .g3, .g2 { grid-template-columns: 1fr; } .span2 { grid-column: auto; } .esc { grid-template-columns: 1fr 1fr; } .pipeline { grid-template-columns: repeat(2, 1fr); }
-  .page-h h1 { font-size: 23px; } .kv { grid-template-columns: 110px 1fr; } .top #langTop { display: none; }
+  .page-h h1 { font-size: 23px; } .kv { grid-template-columns: 110px 1fr; } .top #langTop .seg button { padding: 4px 6px; font-size: 11px; }
 }
 @media (max-width: 520px) { .g4 { grid-template-columns: 1fr 1fr; gap: 10px; } .kpi-value { font-size: 21px; } .spark { display: none; } .roles { grid-template-columns: 1fr; } .card { padding: 14px; } }
 /* ---- tables that fit: laptops (1280-1500 px) wrap headers and text instead of scrolling; phones show each row as a card ---- */

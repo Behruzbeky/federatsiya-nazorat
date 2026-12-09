@@ -21,6 +21,7 @@ export function groupPools() {
   }
   return pool;
 }
+let shownRows = []; // what the table shows: Excel exports exactly that
 function build() {
   const fees = {}; const cnt = {}; const socFees = {};
   const paidBy = (m) => m.paid * memberRate(m) + (m.payrollCredit || 0);
@@ -48,7 +49,7 @@ function build() {
 export function render() {
   build();
   const f = F('groups', { nodoc: '' });
-  const shown = f.nodoc ? rows.filter((r) => r.docs < 1) : rows;
+  const shown = (shownRows = f.nodoc ? rows.filter((r) => r.docs < 1) : rows);
   const mine = new Set(societies().map((x) => x.id));
   const groupAllocs = allocations.filter((a) => !a.voided && mine.has(a.society));
   const tot = rows.reduce((o, r) => ({ a: o.a + r.alloc, s: o.s + r.spent, b: o.b + r.bal }), { a: 0, s: 0, b: 0 });
@@ -91,5 +92,5 @@ export function mount(el, rerender) {
       <div class="tbl-wrap"><table class="tbl"><tbody>${ms.map((m) => `<tr><td>${esc(m.name)}<br><small class="mono">${esc(m.cardNo)}</small></td><td class="r">${m.paid}/${m.due}</td><td class="r">${memberDebt(m) ? `<span style="color:var(--bad-t)">${num(memberDebt(m))}</span>` : '✓'}</td></tr>`).join('')}</tbody></table></div>`);
   });
   el.querySelector('#gExport').addEventListener('click', () => downloadXLSX('tayanch-guruhlar', [{ name: t('groups'), header: [t('group'), t('region'), t('head'), t('h_members'), t('h_fees'), t('h_alloc'), t('spent'), t('balance')],
-    rows: rows.map((r) => [orgName(r.g.id), regionName(r.g.region), r.g.head, r.n, Math.round(r.fees), r.alloc, r.spent, r.bal]) }]));
+    rows: shownRows.map((r) => [orgName(r.g.id), regionName(r.g.region), r.g.head, r.n, Math.round(r.fees), r.alloc, r.spent, r.bal]) }]));
 }

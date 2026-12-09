@@ -60,13 +60,14 @@ function reportSheets(k) {
   if (k === 'rep_kpi') return [{ name: t(k), header: [t('h_indicator'), t('h_value')], rows: [[t('k_collect'), pct(m.collect)], [t('k_timely'), pct(m.timely)], [t('k_debt'), Math.round(m.debt)], [t('k_discrep'), reconciliationRows().reduce((sum, row) => sum + Math.abs(row.difference), 0)], [t('k_registers'), pct(m.registers)], [t('k_docs'), pct(m.docs)]] }];
   if (k === 'rep_groups') return [{ name: t(k), header: [t('group'), t('head')], rows: groups().map((g) => [orgName(g.id), g.head]) }];
   return [{ name: t(k), header: [t('society'), t('region'), ...Array.from({ length: MONTHS }, (_, i) => mon(i)), t('total')],
-    rows: societies().map((s) => [s.name, regionName(s.region), ...AGG[s.id].received.map(Math.round), Math.round(AGG[s.id].received.reduce((a, b) => a + b, 0))]) }];
+    rows: societies().map((s) => [s.name, regionName(s.region), ...AGG[s.id].received.map(r2), r2(AGG[s.id].received.reduce((a, b) => a + b, 0))]) }];
 }
+const r2 = (v) => Math.round(v * 100) / 100;
 const FILES = { rep_council: 'kengash-yillik-hisobot', rep_monthly: 'oylik-hisobot', rep_recon: 'solishtirma', rep_registry: 'reyestr', rep_transfers: 'ajratmalar', rep_groups: 'guruhlar', rep_kpi: 'kpi' };
 const scopeLabel = () => (S.role && S.role.scope[1] ? orgName(S.role.scope[1]) : t('republic'));
 function exportReport(k, fmt) {
   const sheets = reportSheets(k);
-  if (fmt === 'csv') return downloadCSV(FILES[k] + '.csv', sheets[0].header, sheets[0].rows);
+  if (fmt === 'csv') return downloadCSV(FILES[k] + '.csv', [sheets[0].name], sheets.flatMap((s, i) => [...(i ? [[], [s.name]] : []), s.header, ...s.rows]));
   if (fmt === 'pdf') return printReport(t(k), `${scopeLabel()} · ${t('period')}: ${YEAR} · ${t('generated')}: ${date(new Date())}`, sheets);
   return downloadXLSX(FILES[k], sheets);
 }

@@ -81,8 +81,11 @@ function importCSV(text) {
   const delimiter = text.split(/\r?\n/, 1)[0].includes(';') ? ';' : ',';
   const lines = text.trimEnd().split(/\r?\n/);
   if (lines.length > 20001) { toast('CSV > 20 000', 'bad'); return; }
-  bulk(() => lines.slice(1).forEach((line, i) => {
-    const no = i + 2;
+  const first = splitCSV(lines[0] || '', delimiter);
+  const hasHeader = !(first.length >= 3 && /^[A-Za-z0-9_-]{1,40}$/.test(first[0]) && /\d{2}[./-]\d{2}[./-]\d{2,4}|\d{4}-\d{2}-\d{2}/.test(first[1] || '') && /\d/.test(first[2] || ''));
+  const skip = hasHeader ? 1 : 0;
+  bulk(() => lines.slice(skip).forEach((line, i) => {
+    const no = i + 1 + skip;
     const c = splitCSV(line, delimiter);
     if (!line.trim()) return;
     if (c.length < 3 || !c[0]) return reject(no, c[0], 'rj_cols');
@@ -158,8 +161,9 @@ export function mount(el, rerender) {
     };
     document.getElementById('asOk').onclick = () => {
       if (!can('edit')) return;
-      const field = document.getElementById('receiptKind');
-      if (!field.reportValidity()) return;
+      const field = document.getElementById('receiptKind'), basis = document.getElementById('asBasis');
+      basis.required = true; basis.minLength = 5;
+      if (!field.reportValidity() || !basis.reportValidity()) return;
       if(isClosed(document.getElementById('asSoc').value,b.month)){toast(t('periodLocked'),'bad');return;}
       const org = byId[document.getElementById('asSoc').value];
       if (DEDUCTION_RE.test(b.purpose || '') && field.value === 'memberDues') { toast(t('deductionNoSplit'), 'bad'); return; }
@@ -168,7 +172,7 @@ export function mount(el, rerender) {
       else { b.society = org.id; b.region = org.region; }
       if (b.kind === 'memberDues' && b.society) AGG[b.society].received[b.month ?? MONTHS - 1] += b.amount;
       const split = autoAllocate(b, S.role.user);
-      log('confirm', `Tushum aʼzo/jamiyatga biriktirildi: ${b.kind}`, b.id, document.getElementById('asBasis').value || '—');
+      log('confirm', `Tushum aʼzo/jamiyatga biriktirildi: ${b.kind}`, b.id, basis.value.trim());
       if (split) log('rule', `Ajratma avtomatik hisoblandi (${split.rule})`, b.id, split.basis);
       resetCache(); closeDrawer(); toast(t('actionLogged')); rerender();
     };

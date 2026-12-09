@@ -90,7 +90,7 @@ function editContacts(member, rerender) {
 
 export function mount(el, rerender) {
   wire(el, 'members', rerender);
-  el.querySelectorAll('#members tbody tr[data-row]').forEach((tr) => tr.classList.add('click'));
+  el.querySelectorAll('#members tbody tr[data-row]').forEach((tr) => { tr.classList.add('click'); tr.tabIndex = 0; });
   el.addEventListener('click', (e) => { const tr = e.target.closest('#members tr[data-row]'); if (tr) open(filtered[+tr.dataset.row], rerender); });
   el.querySelector('#mExport').addEventListener('click', () => downloadXLSX('azolar-reyestri', [{ name: t('members'),
     header: [t('cardNo'), t('name'), t('h_doc'), t('region'), t('society'), t('group'), t('joined'), t('status'), t('benefit'), t('h_paidM'), t('h_debt'), t('advance')],

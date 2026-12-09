@@ -59,7 +59,7 @@ const TONE = { done: 'ok', matched: 'ok', active: 'ok', onTime: 'ok', closed: 'o
 export const pill = (key, label) => `<span class="pill ${TONE[key] || 'mute'}"><i></i>${esc(label || t(key))}</span>`;
 
 /** data-drill attributes: clicking navigates to the records a number was computed from (see app.js). */
-export const drillAttr = (to, label) => (to ? ` data-drill="${esc(to)}" data-drill-label="${esc(label || '')}"` : '');
+export const drillAttr = (to, label) => (to ? ` data-drill="${esc(to)}" data-drill-label="${esc(label || '')}" tabindex="0" role="link"` : '');
 
 /**
  * Change badge vs the previous period. good: 'up' when growth is good (green), 'down' when a fall is good
@@ -149,9 +149,10 @@ export function drawer(title, html) {
   const d = document.getElementById('drawer');
   d.querySelector('.dr-title').textContent = title;
   d.querySelector('.dr-body').innerHTML = html;
+  d.inert = false; d.removeAttribute('aria-hidden');
   d.classList.add('open');
 }
-export const closeDrawer = () => document.getElementById('drawer').classList.remove('open');
+export const closeDrawer = () => { const d = document.getElementById('drawer'); d.classList.remove('open'); d.inert = true; d.setAttribute('aria-hidden', 'true'); };
 
 export function downloadCSV(name, header, rows) {
   // neutralise spreadsheet formulas (=, +, -, @, tab, CR, |) in text cells; numbers keep their sign

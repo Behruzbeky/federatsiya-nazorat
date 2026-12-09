@@ -22,7 +22,7 @@ export function render() {
   if (!can('audit')) return `<div class="page-h"><div><h1>${t('audit')}</h1></div></div><div class="note">${icon('lock', 16)}<span>${t('readOnly')}</span></div>`;
   const f = F('audit', { q: '', kind: '' });
   const q = f.q.trim().toLowerCase();
-  rows = AUDIT.filter((a) => (!f.kind || a.kind === f.kind) && (!q || `${a.user} ${a.text} ${a.obj} ${a.basis}`.toLowerCase().includes(q)));
+  rows = AUDIT.filter((a) => (!f.kind || a.kind === f.kind) && (!q || `${a.user} ${a.text} ${shown(a.text)} ${t('ak_' + a.kind)} ${a.obj} ${a.basis}`.toLowerCase().includes(q)));
   const cols = [
     { label: t('date'), render: (a) => `<span class="mono">${dtime(a.at)}</span>` },
     { label: t('user'), render: (a) => esc(a.user === 'tizim' ? t('au_system') : a.user) },

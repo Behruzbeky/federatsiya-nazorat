@@ -10,7 +10,7 @@ const $ = (s) => document.querySelector(s);
 const ALL_NAV = ['dashboard', 'members', 'fees', 'bank', 'distribution', 'transfers', 'groups', 'contacts', 'reconciliation', 'reports', 'alerts', 'audit', 'settings'];
 const navFor = () => ALL_NAV.filter((n) => n !== 'audit' || can('audit'));
 const modules = {};
-const load = (name) => modules[name] || (modules[name] = import(`./modules/${name}.js`));
+const load = (name) => modules[name] || (modules[name] = import(`./modules/${name}.js`).catch((e) => { delete modules[name]; toast(t('err_network'), 'bad'); throw e; }));
 
 function applyStatic() {
   document.documentElement.lang = getLang();
@@ -165,12 +165,12 @@ function enter(role, restored = false) {
 function logout() {
   if (AUTH.server && auth) {
     // the page is loaded again after the server ends the session, so no data stays in memory; until then nothing is shown
-    const signedIn = !!S.role; S.role = null; flow = { step: 'creds' };
+    const signedIn = !!S.role; S.role = null; S.filters = {}; S.pages = {}; flow = { step: 'creds' };
     $('#app').hidden = true; closeDrawer(); document.body.classList.remove('in-app');
     if (signedIn) { history.replaceState(null, '', location.pathname); Promise.resolve(auth.signOut()).then(() => location.reload(), () => { $('#login').hidden = false; applyStatic(); toast(t('logoutFailed'), 'bad'); }); return; }
     Promise.resolve(auth.signOut()).catch(() => {});
   }
-  S.role = null; try { sessionStorage.removeItem('fn.role'); } catch (e) { /* ignore */ }
+  S.role = null; S.filters = {}; S.pages = {}; try { sessionStorage.removeItem('fn.role'); } catch (e) { /* ignore */ }
   $('#app').hidden = true; $('#login').hidden = false; document.body.classList.remove('in-app');
   closeDrawer(); applyStatic(); history.replaceState(null, '', location.pathname);
 }
@@ -292,6 +292,8 @@ function wire() {
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k' && S.role) { e.preventDefault(); $('#q').focus(); }
     if (e.key === 'Escape') { closeDrawer(); if ($('#qr')) $('#qr').hidden = true; }
     if (e.key === 'Enter' && e.target.id === 'q') { const f = $('#qr a[data-go]'); if (f) f.click(); }
+    // Enter or Space on a focused drill-down number or clickable row acts like a click
+    if ((e.key === 'Enter' || e.key === ' ') && e.target.matches && e.target.matches('[data-drill], tr.click')) { e.preventDefault(); e.target.click(); }
   });
   // chart tooltips
   const tip = $('#tip');

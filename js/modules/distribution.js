@@ -15,7 +15,7 @@ export function render() {
   const eligible = bank().filter(row => row.kind === "memberDues" && row.status === "matched");
   const receipt = eligible.find(row => row.id === f.ref);
   if (receipt) f.rule = receipt.society ? 'R-5.9' : 'R-5.10'; // a real receipt always shows the rule it was split by
-  const amount = receipt?.amount ?? Math.max(0, Math.round(+String(f.amount).replace(/\D/g, '')) || 0);
+  const amount = receipt?.amount ?? Math.max(0, Math.round((+String(f.amount).replace(/[\s\u202f\u00a0]/g, '').replace(',', '.') || 0) * 100) / 100);
   const prior = saved.find(a => a.ref === f.ref && !a.voided);
   const manual = prior && !prior.auto; // an automatic split may still be replaced by hand
   const rate = manual ? prior.rows.find(p => p.to === 'groups')?.pct : Number(f.groupRate ?? prior?.rows.find(p => p.to === 'groups')?.pct ?? 10);

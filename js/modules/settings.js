@@ -17,8 +17,8 @@ function calendar(m) {
     const mark = d === d5 ? 'background:var(--blue);color:#fff' : d === d3 ? 'background:var(--red);color:#fff' : wd ? '' : 'color:var(--dim);background:var(--glass)';
     cells += `<div style="padding:7px 0;text-align:center;border-radius:9px;font-size:12px;font-weight:600;border:1px solid var(--line);${mark}">${d}</div>`;
   }
-  return `<div style="display:grid;grid-template-columns:repeat(7,1fr);gap:4px">${['Du', 'Se', 'Ch', 'Pa', 'Ju', 'Sh', 'Ya'].map((x) => `<div style="text-align:center;font-size:11px;color:var(--mute)">${x}</div>`).join('')}${cells}</div>
-    <div class="chips" style="margin-top:10px"><span class="pill info">3-ish kuni · 36%</span><span class="pill info">5-ish kuni · 20/10</span></div>`;
+  return `<div style="display:grid;grid-template-columns:repeat(7,1fr);gap:4px">${t('weekdays').split(' ').map((x) => `<div style="text-align:center;font-size:11px;color:var(--mute)">${x}</div>`).join('')}${cells}</div>
+    <div class="chips" style="margin-top:10px"><span class="pill info">${esc(t('calD3'))} · 36%</span><span class="pill info">${esc(t('calD5'))} · 20/10</span></div>`;
 }
 
 export function render() {
