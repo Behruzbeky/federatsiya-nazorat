@@ -9,11 +9,17 @@ const fails = []; const ok = (c, w) => { console.log((c ? 'ok   ' : 'FAIL ') + w
 const B32 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
 const unb32 = (s) => { let bits = ''; for (const c of s) bits += B32.indexOf(c).toString(2).padStart(5, '0'); const o = []; for (let i = 0; i + 8 <= bits.length; i += 8) o.push(parseInt(bits.slice(i, i + 8), 2)); return Buffer.from(o); };
 const totp = (sec, dt = 0) => { const c = Buffer.alloc(8); c.writeBigUInt64BE(BigInt(Math.floor((Date.now() + dt) / 30000))); const h = crypto.createHmac('sha1', unb32(sec)).update(c).digest(); const o = h[19] & 15; return String((h.readUInt32BE(o) & 0x7fffffff) % 1e6).padStart(6, '0'); };
+// a code the server has not seen yet for this account (each code works once): waits for the next 30 s step if needed
+const freshCode = async (sec, email = 'admin@nazorat.test') => {
+  const step = +sql(`SELECT totp_step FROM fn_users WHERE email = '${email}'`).trim();
+  for (;;) { const now = Math.floor(Date.now() / 30000); if (step < now + 1) { const target = Math.max(step + 1, now); return totp(sec, (target - now) * 30000 + (target > now ? 1000 : 0)); } await new Promise((r) => setTimeout(r, 2000)); }
+};
 const sql = (q) => execFileSync(MYSQL, ['-ufn', '-pfnpass', '-h127.0.0.1', '-P3307', '-N', '-B', 'fn_test', '-e', q], { encoding: 'utf8' });
 
 (async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fnphp-')); const TOKEN = crypto.randomBytes(24).toString('hex'), AUDIT = crypto.randomBytes(32).toString('hex');
   fs.copyFileSync(path.join(ROOT, 'server/php/app.php'), path.join(dir, 'app.php'));
+  fs.writeFileSync(path.join(dir, 'orgs.json'), execFileSync(process.execPath, [path.join(ROOT, 'scripts/orgs.mjs')]));
   fs.writeFileSync(path.join(dir, 'config.php'), `<?php return ['db_host' => '127.0.0.1;port=3307', 'db_name' => 'fn_test', 'db_user' => 'fn', 'db_pass' => 'fnpass', 'totp_key' => '${crypto.randomBytes(32).toString('base64')}', 'audit_key' => '${AUDIT}', 'setup_token' => '${TOKEN}'];`);
   sql('DROP TABLE IF EXISTS fn_sessions, fn_attempts, fn_audit, fn_users, fn_meta, fn_state, fn_state_history, fn_rows, fn_rows_hist, fn_events');
   const srv = spawn(PHP, ['-S', `localhost:${PORT}`, '-t', ROOT, path.join(__dirname, 'php-router.php')], { env: { ...process.env, FN_APP_DIR: dir }, stdio: ['ignore', 'ignore', 'pipe'] });
@@ -55,6 +61,7 @@ const sql = (q) => execFileSync(MYSQL, ['-ufn', '-pfnpass', '-h127.0.0.1', '-P33
     ok((await fetch(BASE + '/api/admin/users')).status === 401, 'admin API closed without the session cookie');
     await p.fill('[name=pw1]', 'short'); await p.fill('[name=pw2]', 'short'); await submit(); ok(await p.locator('[name=pw1]').count() === 1, 'short password blocked');
     await p.fill('[name=pw1]', 'Admin-is-in-it-2026'); await p.fill('[name=pw2]', 'Admin-is-in-it-2026'); await submit(); ok((await err()).includes('почт'), 'password containing the e-mail name refused');
+    await p.fill('[name=pw1]', 'qwerty123456'); await p.fill('[name=pw2]', 'qwerty123456'); await submit(); ok((await err()).length > 5 && await p.locator('[name=pw1]').count() === 1, 'common password refused');
     await p.fill('[name=pw1]', su.password); await p.fill('[name=pw2]', su.password); await submit(); ok((await err()).includes('отличаться'), 'same password refused');
     await p.fill('[name=pw1]', 'Bosh-Nazorat-2026x'); await p.fill('[name=pw2]', 'Bosh-Nazorat-2026x'); await submit(); await p.waitForSelector('.page');
     ok((await p.locator('#top').innerText()).includes('Bosh administrator'), 'admin signed in');
@@ -98,7 +105,7 @@ const sql = (q) => execFileSync(MYSQL, ['-ufn', '-pfnpass', '-h127.0.0.1', '-P33
     await p.evaluate(() => { location.hash = '#/settings'; }); await p.waitForSelector('#goLive');
     await p.fill('#goLive [name=w]', 'нет'); await p.click('#goLive button'); await p.waitForTimeout(500);
     ok(sql("SELECT v FROM fn_meta WHERE k = 'dataset'").trim() === 'demo', 'wrong confirmation word: nothing happens');
-    await p.fill('#goLive [name=w]', 'РАБОТА'); await Promise.all([p.waitForEvent('load'), p.click('#goLive button')]); await p.waitForSelector('.page');
+    await p.fill('#goLive [name=w]', 'РАБОТА'); await p.fill('#goLive [name=code]', await freshCode(asec)); await Promise.all([p.waitForEvent('load'), p.click('#goLive button')]); await p.waitForSelector('.page');
     ok(sql("SELECT v FROM fn_meta WHERE k = 'dataset'").trim() === 'live' && sql('SELECT COUNT(*) FROM fn_rows').trim() === '0', 'administrator switched to real work: sample records deleted');
     await p.evaluate(() => { location.hash = '#/dashboard'; }); await p.waitForSelector('[data-k=active]');
     ok((await p.locator('[data-k=active]').innerText()).trim() === '0', 'real work starts with no members');
@@ -130,6 +137,21 @@ const sql = (q) => execFileSync(MYSQL, ['-ufn', '-pfnpass', '-h127.0.0.1', '-P33
     const ob = (extra) => ({ tbl: 'obligations', id: 'QA1-region', base: 0, doc: JSON.stringify({ id: 'QA1-region', from: 'R10-S1', to: 'R10', kind: 'society', rule: 'R-5.9', month: 0, amount: 100, paid: 0, status: 'pending', ...extra }) });
     ok((await postRows({ rows: [ob({ paid: 100, receipts: [{ reference: 'X1', amount: 100, date: '2026-01-05' }] })], events: [] })).s === 403, 'payer cannot confirm its own transfer');
     ok((await postRows({ rows: [ob({ paid: 100 })], events: [] })).s === 403, 'paid amount cannot be typed in without bank confirmations');
+    ok((await postRows({ rows: [{ ...mem('M-qa9', 'R10-S99'), base: 0 }], events: [] })).s === 422, 'unknown organisation refused');
+    ok((await postRows({ rows: [{ tbl: 'members', id: 'M-qa8', base: 0, doc: JSON.parse(JSON.stringify(mem('M-qa8', 'R10-S1').doc).replace('R10-S1-G1', 'R01-S1-G1')) }], events: [] })).s === 422, 'group of another society refused');
+    // the issuer of an order is the person signed in; the issuer can never be faked away
+    const ord = (extra) => ({ tbl: 'obligations', id: 'QA2-region', doc: JSON.stringify({ id: 'QA2-region', from: 'R10-S1', to: 'R10', kind: 'society', rule: 'R-5.9', month: 0, amount: 100, paid: 0, status: 'ordered', dueDate: '2026-02-06T00:00:00.000Z', ...extra }) });
+    const myId = +sql("SELECT id FROM fn_users WHERE email = 'acc@nazorat.test'").trim();
+    ok((await postRows({ rows: [{ ...ord({ orderNo: 'PT-1', createdById: myId + 1000 }), base: 0 }], events: [] })).s === 403, 'order issued in the name of another person refused');
+    ok((await postRows({ rows: [{ ...ord({ orderNo: 'PT-1', createdById: myId }), base: 0 }], events: [] })).s === 200, 'order issued by the accountant');
+    ok((await postRows({ rows: [{ ...ord({ orderNo: 'PT-1' }), base: 1 }], events: [] })).s === 403, 'issuer cannot be removed from the order');
+    // a batch is all or nothing: a stale record in the middle leaves the others untouched
+    const before = sql("SELECT COUNT(*) FROM fn_rows").trim();
+    ok((await postRows({ rows: [{ ...mem('M-b1', 'R10-S1'), base: 0 }, { ...mem('M-qa1', 'R10-S1'), base: 0 }, { ...mem('M-b2', 'R10-S1'), base: 0 }], events: [{ kind: 'member', text: 'x', obj: 'M-b1', basis: '' }] })).s === 409
+      && sql("SELECT COUNT(*) FROM fn_rows").trim() === before && sql("SELECT COUNT(*) FROM fn_events WHERE obj = 'M-b1'").trim() === '0', 'conflict in the middle of a batch: nothing written');
+    // a closed month is frozen on the server too
+    sql(`INSERT INTO fn_rows (tbl, id, org, ver, doc, updated_at) VALUES ('closings', 'C-qa', 'R10-S1', 1, '{"id":"C-qa","society":"R10-S1","year":2026,"month":0}', NOW())`);
+    ok((await postRows({ rows: [{ tbl: 'bank', id: 'TXNQA1', base: 0, doc: JSON.stringify({ id: 'TXNQA1', date: '2026-01-14T19:00:00.000Z', month: 0, amount: 1000, payer: 'X', society: 'R10-S1', region: 'R10', status: 'matched', kind: 'memberDues' }) }], events: [] })).s === 403, 'receipt in a closed month refused');
     sql("INSERT INTO fn_rows (tbl, id, org, ver, doc, updated_at) VALUES ('members', 'M-other', 'R01-S1', 1, '{\"id\":\"M-other\"}', NOW())");
     const mine = await p.evaluate(() => fetch('/api/state').then((r) => r.json()));
     ok(mine.rows.members.some((m) => m.id === 'M-qa1') && !mine.rows.members.some((m) => m.id === 'M-other'), 'records of another society never reach the accountant');
@@ -155,15 +177,18 @@ const sql = (q) => execFileSync(MYSQL, ['-ufn', '-pfnpass', '-h127.0.0.1', '-P33
     await creds('acc@nazorat.test', 'Rahimova-Own-Pass-1'); ok((await err()).includes('попыток'), 'account locked for 15 min after 5 wrong passwords');
 
     // admin: reset password + 2FA (also unlocks), then switch off
-    await enrolAndIn2(); async function enrolAndIn2() { await creds('admin@nazorat.test', 'Bosh-Nazorat-2026x'); await p.waitForSelector('[name=code]'); await p.fill('[name=code]', totp(asec, 30000)); await submit(); await p.waitForSelector('.page'); }
+    await enrolAndIn2(); async function enrolAndIn2() { await creds('admin@nazorat.test', 'Bosh-Nazorat-2026x'); await p.waitForSelector('[name=code]'); await p.fill('[name=code]', await freshCode(asec)); await submit(); await p.waitForSelector('.page'); }
     await p.evaluate(() => { location.hash = '#/settings'; }); await p.waitForSelector('#accounts tbody tr');
     const row = p.locator('#accounts tbody tr', { hasText: 'acc@nazorat.test' });
-    await row.locator('[data-acc^="reset2:"]').click(); await row.locator('[data-acc^="reset2:"]').click(); await p.waitForSelector('.acc-pw');
+    await row.locator('[data-acc^="reset2:"]').click(); await row.locator('[data-acc^="reset2:"]').click(); await p.waitForSelector('#accCode');
+    await p.fill('#accCode [name=code]', '000000'); await p.click('#accCode button'); await p.waitForTimeout(600);
+    ok(await p.locator('.acc-pw').count() === 0, 'resetting 2FA without a valid fresh code is refused');
+    await p.fill('#accCode [name=code]', await freshCode(asec)); await p.click('#accCode button'); await p.waitForSelector('.acc-pw');
     const tmp2 = (await p.locator('.acc-pw').innerText()).trim(); await p.click('[data-acc=close]');
     await logoutWait();
     await creds('acc@nazorat.test', tmp2); await p.waitForSelector('.mfa-qr'); ok(true, 'after reset with 2FA: unlocked, new temporary password, phone app set up again');
     await p.click('[data-auth=cancel]'); await p.waitForSelector('[name=email]');
-    await enrolAndIn2b(); async function enrolAndIn2b() { await creds('admin@nazorat.test', 'Bosh-Nazorat-2026x'); await p.waitForSelector('[name=code]'); await p.waitForTimeout(31000); await p.fill('[name=code]', totp(asec, 30000)); await submit(); await p.waitForSelector('.page'); }
+    await enrolAndIn2b(); async function enrolAndIn2b() { await creds('admin@nazorat.test', 'Bosh-Nazorat-2026x'); await p.waitForSelector('[name=code]'); await p.fill('[name=code]', await freshCode(asec)); await submit(); await p.waitForSelector('.page'); }
     await p.evaluate(() => { location.hash = '#/settings'; }); await p.waitForSelector('#accounts tbody tr');
     await p.locator('#accounts tbody tr', { hasText: 'acc@nazorat.test' }).locator('[data-acc^="off:"]').click(); await p.waitForTimeout(600);
     ok((await p.locator('#accounts tbody tr', { hasText: 'acc@nazorat.test' }).innerText()).includes('Отключ'), 'switched off in the list');

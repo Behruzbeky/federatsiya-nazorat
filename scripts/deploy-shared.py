@@ -12,7 +12,7 @@ SITE_URL (default https://nazorat.istemol.uz). Only the published app files are 
 scripts/ and git data never leave this computer. Files on the server that we did not
 upload are reported, not deleted. Exit code 1 if any published file differs from the local copy.
 """
-import base64, ftplib, hashlib, io, json, os, secrets, ssl, sys, urllib.parse, urllib.request, pathlib, time
+import base64, ftplib, hashlib, io, json, os, secrets, ssl, subprocess, sys, urllib.parse, urllib.request, pathlib, time
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 HOST = os.environ.get('FTP_HOST', 'istemol.uz')
@@ -114,6 +114,10 @@ def publish():
         return 0
     ftp = connect()
     put(ftp, f'/{PRIVATE}/app.php', (ROOT / 'server/php/app.php').read_bytes())  # the code outside the web root
+    # the organisation list: the server refuses records of organisations that do not exist
+    orgs = subprocess.run(['node', str(ROOT / 'scripts/orgs.mjs')], capture_output=True, check=True).stdout
+    assert json.loads(orgs), 'empty organisation list'
+    put(ftp, f'/{PRIVATE}/orgs.json', orgs)
     ftp.cwd('/' + DIR)
     made = set()
     for rel, data in items:

@@ -9,7 +9,17 @@ const KIND = { head: 'republic', fin: 'republic', auditor: 'republic', admin: 'r
 const roleName = (id) => t((ROLES.find((r) => r.id === id) || {}).key || id);
 const scopeOptions = (kind) => (kind === 'region' ? REGIONS : kind === 'society' ? SOCIETIES : kind === 'group' ? GROUPS : [])
   .map((o) => `<option value="${esc(o.id)}">${esc(o.id)} · ${esc(orgName(o.id))}</option>`).join('');
-const errKey = { email_exists: 'acc_errExists', bad_email: 'acc_errEmail', bad_name: 'acc_errName', bad_scope: 'acc_errScope', not_self: 'acc_errSelf', last_admin: 'acc_errLastAdmin' };
+const errKey = { email_exists: 'acc_errExists', bad_email: 'acc_errEmail', bad_name: 'acc_errName', bad_scope: 'acc_errScope', not_self: 'acc_errSelf', last_admin: 'acc_errLastAdmin', mfa_required: 'err_mfa', already_live: 'ds_live' };
+/** A dangerous action asks for a fresh code from the administrator's own phone app. */
+function askCode(run) {
+  drawer(t('acc_codeTitle'), `<form id="accCode" autocomplete="off"><label class="field"><span>${esc(t('acc_code'))}</span><input name="code" required inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code"></label>
+    <button class="btn primary" type="submit">${esc(t('save'))}</button></form>`);
+  const f = document.getElementById('accCode'); f.elements.code.focus();
+  f.onsubmit = async (e) => {
+    e.preventDefault(); const b = f.querySelector('button'); if (b.disabled) return; b.disabled = true;
+    try { await run(f.elements.code.value.trim()); } catch (err) { b.disabled = false; toast(t(errKey[err.code] || 'err_server'), 'bad'); }
+  };
+}
 
 let api = null;
 export async function mount(box) {
@@ -38,13 +48,14 @@ export async function mount(box) {
       <p><button class="btn ghost sm" type="button" data-acc="journal">${esc(t('acc_journal'))}</button></p>`)
       + card(t('ds_title'), LIVE ? `<p><span class="pill ok"><i></i>${esc(t('ds_live'))}</span></p>` : `<p>${esc(t('ds_demo'))}</p>
         <form id="goLive" class="acc-form" autocomplete="off"><label class="field"><span>${esc(t('ds_type', { w: t('ds_word') }))}</span><input name="w" required spellcheck="false"></label>
+        <label class="field"><span>${esc(t('acc_code'))}</span><input name="code" required inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code"></label>
         <button class="btn danger" type="submit">${esc(t('ds_go'))}</button></form>`);
     const gl = box.querySelector('#goLive');
     if (gl) gl.onsubmit = async (e) => {
       e.preventDefault();
       if (gl.elements.w.value.trim().toUpperCase() !== t('ds_word').toUpperCase()) { gl.elements.w.focus(); return; }
       gl.querySelector('button').disabled = true;
-      try { await api.goLive(); toast(t('ds_done')); setTimeout(() => location.reload(), 1500); } catch (err) { gl.querySelector('button').disabled = false; toast(t('err_server'), 'bad'); }
+      try { await api.goLive(gl.elements.code.value.trim()); toast(t('ds_done')); setTimeout(() => location.reload(), 1500); } catch (err) { gl.querySelector('button').disabled = false; toast(t(errKey[err.code] || 'err_server'), 'bad'); }
     };
     const f = box.querySelector('#accNew');
     const syncScope = () => { const kind = KIND[f.elements.role.value]; const wrap = box.querySelector('#accScope');
@@ -65,7 +76,8 @@ export async function mount(box) {
       if (b.dataset.sure === '1' || !['reset', 'reset2'].includes(act)) b.dataset.busy = '1';
       if (act === 'reset' || act === 'reset2') {
         if (b.dataset.sure !== '1') { b.dataset.sure = '1'; b.textContent = t('acc_sure'); setTimeout(() => { delete b.dataset.sure; draw(); }, 4000); return; }
-        showPassword(await api.reset(id, act === 'reset2')); draw();
+        if (act === 'reset2') { askCode((code) => api.reset(id, true, code).then((r) => { showPassword(r); draw(); })); return; }
+        showPassword(await api.reset(id, false)); draw();
       } else if (act === 'off' || act === 'on') { await api.active(id, act === 'on'); draw(); }
       else if (act === 'journal') {
         const rows = await api.audit();

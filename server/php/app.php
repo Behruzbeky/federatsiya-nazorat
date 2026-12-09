@@ -125,7 +125,32 @@ function temp_password(): string {
   while (!preg_match('/[A-Z]/', $r) || !preg_match('/[a-z]/', $r) || !preg_match('/\d/', $r));
   return implode('-', str_split($r, 4));
 }
-function pw_ok(string $pw): bool { $n = mb_strlen($pw); return $n >= 12 && $n <= 200; }
+const COMMON_PW = ['password', 'parol', 'пароль', 'qwerty', 'йцукен', 'asdfgh', 'zxcvbn', '123456', '654321', '111111', '000000', 'abc123', 'admin',
+  'welcome', 'letmein', 'iloveyou', 'monkey', 'dragon', 'master', 'secret', 'login', 'user', 'test', 'uzbekistan', 'ozbekiston', 'toshkent', 'tashkent',
+  'federatsiya', 'nazorat', 'istemol', 'parolim', 'salom', 'privet', 'qwertyuiop', '1q2w3e', 'zaq1', 'p@ssw0rd', 'passw0rd'];
+/** At least 12 characters, not built on a well-known password, not one character repeated, not a plain run of digits. */
+function pw_ok(string $pw): bool {
+  $n = mb_strlen($pw); if ($n < 12 || $n > 200) return false;
+  $low = mb_strtolower($pw);
+  foreach (COMMON_PW as $c) if (str_contains($low, $c) && mb_strlen($c) * 2 >= $n - 2) return false; // mostly a known word
+  if (count(array_unique(mb_str_split($low))) < 5) return false;
+  if (preg_match('/^\d+$/', $pw)) return false;
+  return true;
+}
+/** A fresh code from the administrator's phone app for a dangerous action (reset of 2FA, switch to real work). */
+function fresh_mfa(array $a, $code): void {
+  if (!is_string($code) || !preg_match('/^\d{6}$/', $code)) fail(403, 'mfa_required');
+  $u = lock_user((int)$a['id']);
+  $step = $u['totp'] !== null ? totp_match(unseal($u['totp']), $code, (int)$u['totp_step']) : 0;
+  if (!$step) fail(403, 'mfa_required');
+  q('UPDATE fn_users SET totp_step = ? WHERE id = ?', [$step, $u['id']]); // the same code never works twice
+}
+/** The organisation list published with the site (orgs.json next to app.php): unknown ids are refused. */
+function org_known(string $id): bool {
+  static $set = null;
+  if ($set === null) { $f = __DIR__ . '/orgs.json'; $set = is_file($f) ? array_flip(json_decode((string)file_get_contents($f), true) ?: []) : []; }
+  return $id === '' || $id === 'CENTER' || !$set || isset($set[$id]);
+}
 
 /* ---------- session ---------- */
 function cookie(string $value, int $ttl): void {
@@ -180,6 +205,19 @@ const TABLES = [
   'agg' => ['year'],
 ];
 const ORG_RE = '/^(R\d{1,3}(-S\d{1,3}(-G\d{1,3})?)?)?$/';
+/** The society month a money record belongs to, and whether that month is closed (and not reopened). */
+function period_closed(string $tbl, array $m, array $d): bool {
+  if (!in_array($tbl, ['bank', 'obligations', 'allocations'], true) || !preg_match('/^R\d+-S\d+$/', $m['org']) || !is_int($d['month'] ?? null)) return false;
+  $iso = (string)($tbl === 'bank' ? ($d['date'] ?? '') : ($tbl === 'allocations' ? ($d['effective'] ?? '') : ($d['dueDate'] ?? '')));
+  $t = strtotime($iso); if ($t === false) return false;
+  [$year, $mon] = array_map('intval', explode('-', gmdate('Y-n', $t + 5 * 3600))); // dates are Tashkent days (UTC+5)
+  if ($tbl === 'obligations' && $mon - 1 < $d['month']) $year--; // December's deadline falls in January
+  foreach (q("SELECT doc FROM fn_rows WHERE tbl = 'closings' AND org = ?", [$m['org']])->fetchAll(PDO::FETCH_COLUMN) as $c) {
+    $c = json_decode($c, true);
+    if (is_array($c) && ($c['month'] ?? null) === $d['month'] && (int)($c['year'] ?? 2026) === $year && empty($c['reopened'])) return true;
+  }
+  return false;
+}
 function dataset(): string { return (string)(q("SELECT v FROM fn_meta WHERE k = 'dataset'")->fetchColumn() ?: 'demo'); }
 /** [type, id] of the signed-in person's organisation. */
 function scope_type(array $s): array {
@@ -227,6 +265,9 @@ function check_row(string $tbl, string $id, $d): string {
   $m = row_meta($tbl, $id, $d);
   if (!preg_match(ORG_RE, $m['org']) || !preg_match(ORG_RE, $m['grp']) || ($m['org2'] !== 'CENTER' && !preg_match(ORG_RE, $m['org2']))) return 'org';
   if (in_array($tbl, ['members', 'closings', 'districtContacts', 'agg', 'obligations', 'allocations'], true) && $m['org'] === '') return 'org';
+  if (!org_known($m['org']) || !org_known($m['org2']) || !org_known($m['grp'])) return 'org_unknown';
+  if ($m['grp'] !== '' && !str_starts_with($m['grp'], $m['org'] . '-')) return 'group_of_other_society';
+  foreach (['amount', 'paid', 'control'] as $k) if (isset($d[$k]) && (abs((float)$d[$k]) > 1e12 || abs(round((float)$d[$k], 2) - (float)$d[$k]) > 1e-6)) return $k; // tiyin precision, sane range
   return '';
 }
 /** '' when the person may store this version of the record, else the reason. $old/$prev: the stored row and its document. */
@@ -243,9 +284,21 @@ function may_write(array $s, string $tbl, array $m, array $d, ?array $prev, ?arr
       if (!in_array($role, ['head', 'fin', 'region'], true)) return 'confirm_role';
       [$t, $sid] = scope_type($s);
       if ($t === 'region' && ($m['org2'] !== $sid || $m['org'] === $sid)) return 'confirm_side';
-      if (isset($d['createdById']) && (int)$d['createdById'] === (int)$s['id']) return 'separation';
+      $author = $p['createdById'] ?? $d['createdById'] ?? null;
+      if ($author !== null && (int)$author === (int)$s['id']) return 'separation';
+      // confirmations are history: earlier ones stay as they were, a reversal only adds its mark
+      $was = is_array($p['receipts'] ?? null) ? array_values($p['receipts']) : []; $now = array_values(is_array($d['receipts'] ?? null) ? $d['receipts'] : []);
+      if (count($now) < count($was)) return 'receipt_removed';
+      foreach ($was as $i => $x) {
+        $y = $now[$i]; if (!is_array($x) || !is_array($y)) return 'receipt';
+        if (!empty($x['reversed']) && json_encode($x) !== json_encode($y)) return 'receipt_changed';
+        unset($x['reversed'], $y['reversed']); if (json_encode($x) !== json_encode($y)) return 'receipt_changed';
+      }
     }
-    if (($d['orderNo'] ?? null) !== ($p['orderNo'] ?? null) && !covers($s, $m['org'])) return 'order_side';
+    if (($d['orderNo'] ?? null) !== ($p['orderNo'] ?? null)) {
+      if (!covers($s, $m['org'])) return 'order_side';
+      if ((int)($d['createdById'] ?? -1) !== (int)$s['id']) return 'author'; // the issuer is the person signed in, nobody else
+    } elseif (($d['createdById'] ?? null) !== ($p['createdById'] ?? null) && $prev !== null) return 'author';
     // the paid amount is the sum of the confirmations in force; it cannot be typed in
     if (is_array($d['receipts'] ?? null)) {
       $sum = 0.0; foreach ($d['receipts'] as $x) if (is_array($x) && empty($x['reversed'])) { if (!is_int($x['amount'] ?? null) && !is_float($x['amount'] ?? null)) return 'receipt'; $sum += $x['amount']; }
@@ -254,6 +307,7 @@ function may_write(array $s, string $tbl, array $m, array $d, ?array $prev, ?arr
       // a new obligation starts unpaid; only the sample's own starting rows (OB-…) arrive already paid
       : ((float)($d['paid'] ?? 0) > 0 && ($live || !preg_match('/^OB-/', (string)$d['id'])))) return 'paid';
   }
+  if (period_closed($tbl, $m, $d) || ($prev !== null && period_closed($tbl, row_meta($tbl, (string)($prev['id'] ?? ''), $prev), $prev))) return 'period_closed';
   return '';
 }
 
@@ -380,12 +434,19 @@ try {
       $v = (int)q("SELECT v FROM fn_meta WHERE k = 'state_version' LOCK IN SHARE MODE")->fetchColumn();
       $hol = q("SELECT doc FROM fn_state WHERE part = 'holidays'")->fetchColumn();
       $rows = [];
-      foreach (q('SELECT tbl, id, org, org2, grp, owner, ver, doc FROM fn_rows')->fetchAll() as $r) {
+      [$t, $sid] = scope_type($s);
+      if ($t === 'republic') $st = q('SELECT tbl, id, org, org2, grp, owner, ver, doc FROM fn_rows');
+      elseif ($t === 'group') $st = q('SELECT tbl, id, org, org2, grp, owner, ver, doc FROM fn_rows WHERE grp = ? OR org = ?', [$sid, $sid]);
+      else $st = q('SELECT tbl, id, org, org2, grp, owner, ver, doc FROM fn_rows WHERE org = ? OR org LIKE ? OR org2 = ? OR org2 LIKE ? OR (org = \'\' AND owner = ?)',
+        [$sid, $sid . '-%', $sid, $sid . '-%', owner_of($s)]);
+      foreach ($st as $r) {
         if (!can_read($s, $r)) continue; // what is not yours never leaves the server
         $rows[$r['tbl']][] = ['id' => $r['id'], 'ver' => (int)$r['ver'], 'doc' => $r['doc']];
       }
       $events = [];
-      foreach (q('SELECT e.at, e.scope, e.kind, e.text, e.obj, e.basis, e.label FROM fn_events e ORDER BY e.id DESC LIMIT 20000')->fetchAll() as $e) {
+      $ev = $t === 'republic' ? q('SELECT at, scope, kind, text, obj, basis, label FROM fn_events ORDER BY id DESC LIMIT 5000')
+        : q('SELECT at, scope, kind, text, obj, basis, label FROM fn_events WHERE scope = ? OR scope LIKE ? ORDER BY id DESC LIMIT 5000', [$sid, $sid . '-%']);
+      foreach ($ev as $e) {
         if (!sees_scope($s, $e['scope'])) continue;
         $events[] = ['at' => $e['at'], 'user' => $e['label'], 'kind' => $e['kind'], 'text' => $e['text'], 'obj' => $e['obj'], 'basis' => $e['basis']];
         if (count($events) >= 5000) break;
@@ -402,9 +463,12 @@ try {
     if (!is_array($in) || !array_is_list($in) || count($in) > 2500 || !is_array($evs) || !array_is_list($evs) || count($evs) > 200) fail(422, 'bad_request');
     $note = mb_substr(trim((string)($body['note'] ?? '')), 0, 250);
     $clean = [];
+    $seen = [];
     foreach ($in as $i => $r) {
       if (!is_array($r) || !is_string($r['tbl'] ?? null) || !is_string($r['id'] ?? null) || !is_int($r['base'] ?? null) || !is_string($r['doc'] ?? null)) fail(422, 'bad_request', ['row' => $i]);
       if (!isset(TABLES[$r['tbl']]) || !preg_match('/^[A-Za-z0-9_.:~-]{1,100}$/', $r['id']) || strlen($r['doc']) > 65000) fail(422, 'bad_row', ['row' => $i]);
+      if (isset($seen[$r['tbl'] . ':' . $r['id']])) fail(422, 'bad_row', ['row' => $i, 'why' => 'twice']);
+      $seen[$r['tbl'] . ':' . $r['id']] = true;
       $doc = json_decode($r['doc'], true);
       $err = check_row($r['tbl'], $r['id'], $doc);
       if ($err) fail(422, 'bad_row', ['row' => $i, 'id' => $r['id'], 'why' => $err]);
@@ -415,10 +479,16 @@ try {
       $me = lock_user((int)$s['id']);
       if (!$me['active'] || (int)$me['cred_ver'] !== (int)$s['s_ver']) return null; // switched off or reset meanwhile
       $live = dataset() === 'live';
-      $vers = []; $stale = [];
-      foreach ($clean as $r) {
+      $vers = []; $stale = []; $olds = [];
+      $order = $clean; usort($order, fn($x, $y) => strcmp($x['tbl'] . "\0" . $x['id'], $y['tbl'] . "\0" . $y['id'])); // one lock order for everyone
+      foreach ($order as $r) {
         $old = q('SELECT org, org2, grp, owner, ver, doc FROM fn_rows WHERE tbl = ? AND id = ? FOR UPDATE', [$r['tbl'], $r['id']])->fetch();
-        if ((int)($old['ver'] ?? 0) !== $r['base']) { $stale[] = $r['tbl'] . ':' . $r['id']; continue; }
+        $olds[$r['tbl'] . ':' . $r['id']] = $old;
+        if ((int)($old['ver'] ?? 0) !== $r['base']) $stale[] = $r['tbl'] . ':' . $r['id'];
+      }
+      if ($stale) { db()->rollBack(); out(409, ['error' => 'conflict', 'rows' => $stale]); } // nothing of the batch is written
+      foreach ($clean as $r) {
+        $old = $olds[$r['tbl'] . ':' . $r['id']];
         // the writer must own the record as it was AND as it will be: nobody moves a record into or out of another organisation
         $why = may_write($s, $r['tbl'], $r['m'], $r['d'], $old ? json_decode($old['doc'], true) : null, $old ?: null, $live);
         if ($why) fail(403, 'forbidden_row', ['id' => $r['id'], 'why' => $why]);
@@ -429,7 +499,6 @@ try {
           [$r['tbl'], $r['id'], $r['m']['org'], $r['m']['org2'], $r['m']['grp'], $r['m']['owner'], $v, $r['doc'], now(), $s['id']]);
         $vers[$r['tbl'] . ':' . $r['id']] = $v;
       }
-      if ($stale) return ['stale' => $stale];
       // the business journal: time, person and organisation are stamped here, never taken from the browser
       $label = $s['full_name'] . ' (' . $s['role'] . ')';
       foreach ($evs as $e) q('INSERT INTO fn_events (at, user_id, label, scope, kind, text, obj, basis) VALUES (?,?,?,?,?,?,?,?)',
@@ -438,7 +507,6 @@ try {
       return ['vers' => $vers];
     });
     if ($res === null) fail(401, 'no_session');
-    if (isset($res['stale'])) out(409, ['error' => 'conflict', 'rows' => $res['stale']]);
     out(200, ['vers' => (object)$res['vers']]);
   }
   if ($method === 'POST' && $path === '/state') {
@@ -500,8 +568,9 @@ try {
     if ($method === 'GET' && $path === '/admin/users') out(200, array_map('public_user', q('SELECT * FROM fn_users ORDER BY full_name')->fetchAll()));
     if ($method === 'POST' && $path === '/admin/dataset') {
       if (($body['mode'] ?? '') !== 'live' || ($body['confirm'] ?? '') !== 'LIVE') fail(422, 'bad_request');
-      tx(function () use ($a) {
+      tx(function () use ($a, $body) {
         if (q("SELECT v FROM fn_meta WHERE k = 'dataset' FOR UPDATE")->fetchColumn() === 'live') fail(409, 'already_live');
+        fresh_mfa($a, $body['code'] ?? null);
         q('DELETE FROM fn_rows'); q('DELETE FROM fn_events');
         q("UPDATE fn_meta SET v = 'live' WHERE k = 'dataset'");
         audit((int)$a['id'], 'admin.dataset_live', 'live', 'Oʻquv maʼlumotlari oʻchirildi: ish rejimi');
@@ -509,8 +578,10 @@ try {
       out(200, ['ok' => true]);
     }
     if ($method === 'GET' && $path === '/admin/audit/verify') {
-      $prev = null; $n = 0; $bad = null;
-      foreach (q('SELECT id, at, user_id, kind, object, basis, ip, prev_hash, hash FROM fn_audit ORDER BY id')->fetchAll() as $r) {
+      $prev = null; $n = 0; $bad = null; $last = 0;
+      // in batches: the whole journal is never held in memory at once
+      while ($bad === null && ($batch = q('SELECT id, at, user_id, kind, object, basis, ip, prev_hash, hash FROM fn_audit WHERE id > ? ORDER BY id LIMIT 2000', [$last])->fetchAll())) foreach ($batch as $r) {
+        $last = (int)$r['id'];
         $at = substr((string)$r['at'], 0, 26); if (strlen($at) === 19) $at .= '.000000';
         $h = hash_hmac('sha256', implode("\x1f", [$prev ?? 'GENESIS', $at, (string)$r['user_id'], $r['kind'], (string)$r['object'], (string)$r['basis'], (string)$r['ip']]), $GLOBALS['CFG']['audit_key']);
         if ($r['prev_hash'] !== $prev || !hash_equals($h, $r['hash'])) { $bad = (int)$r['id']; break; }
@@ -537,6 +608,7 @@ try {
       if ((int)$u['id'] === (int)$a['id']) fail(422, 'not_self');
       if ($m[2] === 'reset') {
         $mfa = $body['mfa'] ?? false; if (!is_bool($mfa)) fail(422, 'bad_request');
+        if ($mfa) tx(fn() => fresh_mfa($a, $body['code'] ?? null)); // wiping someone's 2FA needs the administrator's own fresh code
         $pw = temp_password(); $hash = pw_hash($pw);
         tx(function () use ($u, $a, $mfa, $hash) {
           lock_user((int)$u['id']);
