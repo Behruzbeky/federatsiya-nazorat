@@ -1,0 +1,335 @@
+<?php
+// Federatsiya Nazorat: sign-in and accounts on shared hosting (PHP 8.2 + MySQL).
+// Lives OUTSIDE public_html (~/fn-nazorat/app.php); public_html/api/index.php only requires it.
+// Secrets are in ~/fn-nazorat/config.php (never in git): DB access, the key that encrypts 2FA secrets,
+// the audit HMAC key and a one-time setup token.
+//
+// Sign-in: e-mail + password -> TOTP (enrol on first sign-in) -> forced change of a temporary password.
+// Session: random token in an HttpOnly, Secure, SameSite=Strict cookie; only its SHA-256 is stored.
+// Every state-changing request needs the X-FN header (a cross-site page cannot send it without CORS, which we never allow).
+declare(strict_types=1);
+
+const FN_SCHEMA = 1;
+const IDLE = 1800;            // 30 min without requests ends the session
+const ABSOLUTE = 43200;       // 12 h at most
+const PW_STAGE = 600;         // 10 min to finish 2FA after the password
+const ROLES = ['head' => 'republic', 'fin' => 'republic', 'auditor' => 'republic', 'admin' => 'republic',
+               'region' => 'region', 'chair' => 'society', 'acc' => 'society', 'group' => 'group'];
+const SCOPE_RE = ['republic' => '/^$/', 'region' => '/^R\d{1,3}$/', 'society' => '/^R\d{1,3}-S\d{1,3}$/', 'group' => '/^R\d{1,3}-S\d{1,3}-G\d{1,3}$/'];
+
+$CFG = require __DIR__ . '/config.php';
+
+header('Content-Type: application/json; charset=utf-8');
+header('Cache-Control: no-store');
+header('X-Content-Type-Options: nosniff');
+
+function out(int $code, $data = null): never { http_response_code($code); echo json_encode($data ?? new stdClass(), JSON_UNESCAPED_UNICODE); exit; }
+function fail(int $code, string $err): never { out($code, ['error' => $err]); }
+
+function db(): PDO {
+  static $pdo = null; global $CFG;
+  if ($pdo) return $pdo;
+  $pdo = new PDO('mysql:host=' . $CFG['db_host'] . ';dbname=' . $CFG['db_name'] . ';charset=utf8mb4', $CFG['db_user'], $CFG['db_pass'],
+    [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC, PDO::ATTR_EMULATE_PREPARES => false]);
+  $pdo->exec("SET time_zone = '+00:00'");
+  migrate($pdo);
+  return $pdo;
+}
+function q(string $sql, array $args = []): PDOStatement { $s = db()->prepare($sql); $s->execute($args); return $s; }
+
+function migrate(PDO $pdo): void {
+  try { $v = (int)$pdo->query("SELECT v FROM fn_meta WHERE k = 'schema'")->fetchColumn(); } catch (PDOException $e) { $v = 0; }
+  if ($v >= FN_SCHEMA) return;
+  $pdo->exec("CREATE TABLE IF NOT EXISTS fn_meta (k VARCHAR(32) PRIMARY KEY, v VARCHAR(255) NOT NULL) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+  $pdo->exec("CREATE TABLE IF NOT EXISTS fn_users (
+    id INT AUTO_INCREMENT PRIMARY KEY, email VARCHAR(190) NOT NULL UNIQUE, full_name VARCHAR(120) NOT NULL,
+    role VARCHAR(16) NOT NULL, scope_org VARCHAR(32) NULL, scope_group VARCHAR(32) NULL,
+    pw_hash VARCHAR(255) NOT NULL, must_change TINYINT NOT NULL DEFAULT 1, active TINYINT NOT NULL DEFAULT 1,
+    totp VARBINARY(200) NULL, totp_pending VARBINARY(200) NULL, totp_step BIGINT NOT NULL DEFAULT 0,
+    fails INT NOT NULL DEFAULT 0, mfa_fails INT NOT NULL DEFAULT 0, locked_until DATETIME NULL, last_login DATETIME NULL, cred_ver INT NOT NULL DEFAULT 1,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, created_by INT NULL) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+  $pdo->exec("CREATE TABLE IF NOT EXISTS fn_sessions (
+    id CHAR(64) PRIMARY KEY, user_id INT NOT NULL, stage VARCHAR(8) NOT NULL, code_fails INT NOT NULL DEFAULT 0, cred_ver INT NOT NULL,
+    created_at DATETIME NOT NULL, last_seen DATETIME NOT NULL, ip VARCHAR(45) NOT NULL, ua VARCHAR(200) NOT NULL,
+    INDEX (user_id), FOREIGN KEY (user_id) REFERENCES fn_users(id) ON DELETE CASCADE) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+  $pdo->exec("CREATE TABLE IF NOT EXISTS fn_attempts (ip VARCHAR(45) NOT NULL, at DATETIME NOT NULL, INDEX (ip, at)) ENGINE=InnoDB");
+  $pdo->exec("CREATE TABLE IF NOT EXISTS fn_audit (
+    id BIGINT AUTO_INCREMENT PRIMARY KEY, at DATETIME(6) NOT NULL, user_id INT NULL, kind VARCHAR(40) NOT NULL,
+    object VARCHAR(190) NULL, basis VARCHAR(255) NULL, ip VARCHAR(45) NULL, prev_hash CHAR(64) NULL, hash CHAR(64) NOT NULL) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+  $pdo->exec("INSERT INTO fn_meta (k, v) VALUES ('schema', '" . FN_SCHEMA . "') ON DUPLICATE KEY UPDATE v = VALUES(v)");
+}
+
+/** Run $fn in one transaction: the change and its audit entry are saved together or not at all.
+    fail() inside exits before commit, and the open transaction is rolled back when the connection closes. */
+function tx(callable $fn) { $pdo = db(); $pdo->beginTransaction(); $r = $fn(); $pdo->commit(); return $r; }
+function lock_user(int $id): array { $u = q('SELECT * FROM fn_users WHERE id = ? FOR UPDATE', [$id])->fetch(); if (!$u) fail(401, 'no_session'); return $u; }
+
+function ip(): string { return substr((string)($_SERVER['REMOTE_ADDR'] ?? ''), 0, 45); }
+function now(): string { return gmdate('Y-m-d H:i:s'); }
+
+/** Append-only audit trail; each entry carries an HMAC over the previous one, so edits or deletions show. */
+function audit(?int $uid, string $kind, ?string $object = null, ?string $basis = null): void {
+  global $CFG;
+  $pdo = db(); $own = !$pdo->inTransaction(); if ($own) $pdo->beginTransaction();
+  $prev = $pdo->query('SELECT hash FROM fn_audit ORDER BY id DESC LIMIT 1 FOR UPDATE')->fetchColumn() ?: null;
+  $at = gmdate('Y-m-d H:i:s') . '.' . sprintf('%06d', (int)(fmod(microtime(true), 1) * 1e6));
+  $hash = hash_hmac('sha256', implode("\x1f", [$prev ?? 'GENESIS', $at, (string)$uid, $kind, (string)$object, (string)$basis, ip()]), $CFG['audit_key']);
+  q('INSERT INTO fn_audit (at, user_id, kind, object, basis, ip, prev_hash, hash) VALUES (?,?,?,?,?,?,?,?)', [$at, $uid, $kind, $object, $basis, ip(), $prev, $hash]);
+  if ($own) $pdo->commit();
+}
+
+/* ---------- 2FA (RFC 6238, 30 s, 6 digits) ---------- */
+function b32enc(string $bin): string { $a = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'; $bits = ''; foreach (str_split($bin) as $c) $bits .= str_pad(decbin(ord($c)), 8, '0', STR_PAD_LEFT);
+  $o = ''; foreach (str_split($bits, 5) as $ch) $o .= $a[bindec(str_pad($ch, 5, '0'))]; return $o; }
+function b32dec(string $s): string { $a = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'; $bits = ''; foreach (str_split($s) as $c) $bits .= str_pad(decbin(strpos($a, $c)), 5, '0', STR_PAD_LEFT);
+  $o = ''; foreach (str_split($bits, 8) as $ch) if (strlen($ch) === 8) $o .= chr(bindec($ch)); return $o; }
+function totp(string $secret, int $step): string {
+  $h = hash_hmac('sha1', pack('J', $step), b32dec($secret), true); $o = ord($h[19]) & 15;
+  return str_pad((string)((unpack('N', substr($h, $o, 4))[1] & 0x7fffffff) % 1000000), 6, '0', STR_PAD_LEFT);
+}
+/** The matching time step (±30 s for clock drift), or 0. */
+function totp_match(string $secret, string $code, int $after): int {
+  $now = intdiv(time(), 30);
+  foreach ([$now - 1, $now, $now + 1] as $s) if ($s > $after && hash_equals(totp($secret, $s), $code)) return $s;
+  return 0;
+}
+function seal(string $plain): string { global $CFG; $n = random_bytes(SODIUM_CRYPTO_SECRETBOX_NONCEBYTES); return $n . sodium_crypto_secretbox($plain, $n, sodium_base642bin($CFG['totp_key'], SODIUM_BASE64_VARIANT_ORIGINAL)); }
+function unseal(string $box): string { global $CFG; $p = sodium_crypto_secretbox_open(substr($box, SODIUM_CRYPTO_SECRETBOX_NONCEBYTES), substr($box, 0, SODIUM_CRYPTO_SECRETBOX_NONCEBYTES), sodium_base642bin($CFG['totp_key'], SODIUM_BASE64_VARIANT_ORIGINAL));
+  if ($p === false) throw new RuntimeException('2FA secret cannot be decrypted'); return $p; }
+
+/* ---------- passwords ---------- */
+function dummy_hash(): string { // a real hash of a random password, made once: unknown e-mails cost the same time as known ones
+  $h = q("SELECT v FROM fn_meta WHERE k = 'dummy'")->fetchColumn();
+  if (!$h) { $h = pw_hash(bin2hex(random_bytes(16))); q("INSERT IGNORE INTO fn_meta (k, v) VALUES ('dummy', ?)", [$h]); }
+  return $h;
+}
+function pw_hash(string $pw): string { return password_hash($pw, PASSWORD_ARGON2ID); }
+function temp_password(): string {
+  $a = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789';
+  do { $r = ''; for ($i = 0; $i < 16; $i++) $r .= $a[random_int(0, strlen($a) - 1)]; }
+  while (!preg_match('/[A-Z]/', $r) || !preg_match('/[a-z]/', $r) || !preg_match('/\d/', $r));
+  return implode('-', str_split($r, 4));
+}
+function pw_ok(string $pw): bool { $n = mb_strlen($pw); return $n >= 12 && $n <= 200; }
+
+/* ---------- session ---------- */
+function cookie(string $value, int $ttl): void {
+  setcookie('fn_sid', $value, ['expires' => $ttl ? time() + $ttl : time() - 3600, 'path' => '/api/', 'secure' => true, 'httponly' => true, 'samesite' => 'Strict']);
+}
+function new_session(int $uid, string $stage, int $credVer): void {
+  $tok = bin2hex(random_bytes(32));
+  q('INSERT INTO fn_sessions (id, user_id, stage, created_at, last_seen, ip, ua, cred_ver) VALUES (?,?,?,?,?,?,?,?)',
+    [hash('sha256', $tok), $uid, $stage, now(), now(), ip(), substr((string)($_SERVER['HTTP_USER_AGENT'] ?? ''), 0, 200), $credVer]);
+  cookie($tok, ABSOLUTE);
+}
+/** The current session joined with its user, or null. Expired sessions are removed. */
+function session(): ?array {
+  $tok = $_COOKIE['fn_sid'] ?? '';
+  if (!preg_match('/^[0-9a-f]{64}$/', $tok)) return null;
+  $s = q('SELECT s.id sid, s.stage, s.code_fails, s.created_at, s.last_seen, s.cred_ver s_ver, u.* FROM fn_sessions s JOIN fn_users u ON u.id = s.user_id WHERE s.id = ?', [hash('sha256', $tok)])->fetch();
+  if (!$s) { cookie('', 0); return null; }
+  $t = time(); $created = strtotime($s['created_at'] . ' UTC'); $seen = strtotime($s['last_seen'] . ' UTC');
+  $limit = $s['stage'] === 'full' ? IDLE : PW_STAGE;
+  // a password change, reset or switch-off bumps cred_ver: every session made before it is dead, even one still being created
+  if (!$s['active'] || (int)$s['s_ver'] !== (int)$s['cred_ver'] || $t - $seen > $limit || $t - $created > ABSOLUTE) { q('DELETE FROM fn_sessions WHERE id = ?', [$s['sid']]); cookie('', 0); return null; }
+  q('UPDATE fn_sessions SET last_seen = ? WHERE id = ?', [now(), $s['sid']]);
+  return $s;
+}
+function need(string $stage = 'full', bool $passwordChanged = true): array {
+  $s = session();
+  if (!$s || ($stage === 'full' && $s['stage'] !== 'full') || ($stage === 'password' && $s['stage'] !== 'password')) fail(401, 'no_session');
+  if ($stage === 'full' && $passwordChanged && $s['must_change']) fail(403, 'must_change_password');
+  return $s;
+}
+function me(array $u): array {
+  return ['full_name' => $u['full_name'], 'role' => $u['role'], 'scope_org' => $u['scope_org'], 'scope_group' => $u['scope_group'],
+          'active' => (bool)$u['active'], 'must_change_password' => (bool)$u['must_change'], 'email' => $u['email']];
+}
+function public_user(array $u): array {
+  return ['id' => (int)$u['id'], 'email' => $u['email'], 'full_name' => $u['full_name'], 'role' => $u['role'],
+          'scope' => $u['scope_group'] ?: ($u['scope_org'] ?: ''), 'active' => (bool)$u['active'], 'must_change' => (bool)$u['must_change'],
+          'has_2fa' => $u['totp'] !== null, 'last_login' => $u['last_login']];
+}
+
+/** Validate an account form; returns the columns to store. */
+function account_fields(array $b): array {
+  $name = trim((string)($b['full_name'] ?? '')); $email = strtolower(trim((string)($b['email'] ?? '')));
+  $role = (string)($b['role'] ?? ''); $scope = strtoupper(trim((string)($b['scope'] ?? '')));
+  if ($name === '' || mb_strlen($name) > 120) fail(422, 'bad_name');
+  if (!filter_var($email, FILTER_VALIDATE_EMAIL) || strlen($email) > 190) fail(422, 'bad_email');
+  if (!isset(ROLES[$role])) fail(422, 'bad_role');
+  if (!preg_match(SCOPE_RE[ROLES[$role]], $scope)) fail(422, 'bad_scope');
+  return ['full_name' => $name, 'email' => $email, 'role' => $role,
+          'scope_org' => ROLES[$role] === 'group' || $scope === '' ? null : $scope, 'scope_group' => ROLES[$role] === 'group' ? $scope : null];
+}
+
+/* ---------- routing ---------- */
+$method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
+$path = preg_replace('#^/api#', '', parse_url((string)($_SERVER['REQUEST_URI'] ?? ''), PHP_URL_PATH) ?? '');
+if ($method !== 'GET' && ($_SERVER['HTTP_X_FN'] ?? '') !== '1') fail(403, 'bad_request');
+$host = $_SERVER['HTTP_HOST'] ?? '';
+$scheme = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') ? 'https' : 'http'; // the site itself forces https; plain http is the local test server
+if (isset($_SERVER['HTTP_ORIGIN']) && $_SERVER['HTTP_ORIGIN'] !== $scheme . '://' . $host) fail(403, 'bad_origin');
+$raw = file_get_contents('php://input', false, null, 0, 20000) ?: '';
+$body = $raw !== '' ? json_decode($raw, true) : [];
+if (!is_array($body)) fail(400, 'bad_json');
+
+try {
+  // first administrator: only while there are no accounts at all, and only with the token from config.php
+  if ($method === 'POST' && $path === '/setup') {
+    if (!hash_equals((string)$CFG['setup_token'], (string)($_SERVER['HTTP_X_FN_SETUP'] ?? '')) || strlen((string)$CFG['setup_token']) < 32) fail(403, 'bad_request');
+    if ((int)q('SELECT COUNT(*) FROM fn_users')->fetchColumn() > 0) fail(409, 'already_set_up');
+    $f = account_fields($body + ['role' => 'admin', 'scope' => '']);
+    if ($f['role'] !== 'admin') fail(422, 'bad_role');
+    $pw = temp_password();
+    $hash = pw_hash($pw);
+    tx(function () use ($f, $hash) {
+      if ((int)q('SELECT COUNT(*) FROM fn_users FOR UPDATE')->fetchColumn() > 0) fail(409, 'already_set_up');
+      q('INSERT INTO fn_users (email, full_name, role, scope_org, scope_group, pw_hash) VALUES (?,?,?,?,?,?)', [$f['email'], $f['full_name'], 'admin', null, null, $hash]);
+      audit(null, 'admin.setup', $f['email'], 'Birinchi administrator');
+    });
+    out(200, ['email' => $f['email'], 'password' => $pw]);
+  }
+
+  if ($method === 'POST' && $path === '/login') {
+    $email = strtolower(trim((string)($body['email'] ?? ''))); $pw = (string)($body['password'] ?? '');
+    q('DELETE FROM fn_attempts WHERE at < ?', [gmdate('Y-m-d H:i:s', time() - 900)]);
+    if ((int)q('SELECT COUNT(*) FROM fn_attempts WHERE ip = ?', [ip()])->fetchColumn() >= 20) fail(429, 'rate');
+    $u = q('SELECT * FROM fn_users WHERE email = ?', [$email])->fetch();
+    // same work whether or not the e-mail exists, so timing does not reveal accounts
+    $ok = password_verify($pw, $u['pw_hash'] ?? dummy_hash());
+    if ($u && $u['locked_until'] && strtotime($u['locked_until'] . ' UTC') > time()) fail(429, 'rate');
+    if (!$u || !$ok) {
+      q('INSERT INTO fn_attempts (ip, at) VALUES (?, ?)', [ip(), now()]);
+      if ($u) {
+        q('UPDATE fn_users SET fails = fails + 1, locked_until = IF(fails >= 5, ?, locked_until) WHERE id = ?', [gmdate('Y-m-d H:i:s', time() + 900), $u['id']]);
+        if ((int)$u['fails'] + 1 >= 5) audit((int)$u['id'], 'auth.locked', $u['email'], '5 notoʻgʻri urinish');
+      }
+      fail(400, 'invalid_credentials');
+    }
+    if (!$u['active']) fail(403, 'no_profile');
+    tx(function () use ($u) {
+      $now = lock_user((int)$u['id']);
+      // the password was checked against $u; if an administrator reset it meanwhile, this sign-in does not count
+      if ($now['pw_hash'] !== $u['pw_hash'] || !$now['active'] || ($now['locked_until'] && strtotime($now['locked_until'] . ' UTC') > time())) fail(400, 'invalid_credentials');
+      q('UPDATE fn_users SET fails = 0 WHERE id = ?', [$u['id']]);
+      new_session((int)$u['id'], 'password', (int)$now['cred_ver']);
+    });
+    out(200, ['step' => $u['totp'] !== null ? 'challenge' : 'enroll']);
+  }
+
+  if ($method === 'POST' && $path === '/mfa/enroll') {
+    $s = need('password');
+    if ($s['totp'] !== null) fail(409, 'already_enrolled');
+    $secret = b32enc(random_bytes(20));
+    q('UPDATE fn_users SET totp_pending = ? WHERE id = ?', [seal($secret), $s['id']]);
+    out(200, ['secret' => $secret, 'uri' => 'otpauth://totp/' . rawurlencode('Federatsiya Nazorat:' . $s['email']) . '?secret=' . $secret . '&issuer=' . rawurlencode('Federatsiya Nazorat') . '&digits=6&period=30']);
+  }
+
+  if ($method === 'POST' && $path === '/mfa/verify') {
+    $s = need('password');
+    $code = (string)($body['code'] ?? '');
+    $r = tx(function () use ($s, $code) {
+      $u = lock_user((int)$s['id']); // one verification per account at a time: a code cannot be used twice in parallel
+      if ($u['locked_until'] && strtotime($u['locked_until'] . ' UTC') > time()) return 'rate';
+      $enrolling = $u['totp'] === null;
+      $box = $enrolling ? $u['totp_pending'] : $u['totp'];
+      $step = ($box !== null && preg_match('/^\d{6}$/', $code)) ? totp_match(unseal($box), $code, (int)$u['totp_step']) : 0;
+      if (!$step) {
+        q('INSERT INTO fn_attempts (ip, at) VALUES (?, ?)', [ip(), now()]);
+        // 5 wrong codes on one account, across all its sessions: locked for 15 min, every session closed
+        if ((int)$u['mfa_fails'] + 1 >= 5) {
+          q('UPDATE fn_users SET mfa_fails = 0, locked_until = ?, cred_ver = cred_ver + 1 WHERE id = ?', [gmdate('Y-m-d H:i:s', time() + 900), $u['id']]);
+          q('DELETE FROM fn_sessions WHERE user_id = ?', [$u['id']]);
+          audit((int)$u['id'], 'auth.locked', $u['email'], '5 notoʻgʻri 2FA kodi');
+          return 'rate';
+        }
+        q('UPDATE fn_users SET mfa_fails = mfa_fails + 1 WHERE id = ?', [$u['id']]);
+        return 'bad';
+      }
+      if (q('DELETE FROM fn_sessions WHERE id = ? AND cred_ver = ?', [$s['sid'], $u['cred_ver']])->rowCount() !== 1) return 'gone';
+      q('UPDATE fn_users SET totp_step = ?, mfa_fails = 0, last_login = ?' . ($enrolling ? ', totp = totp_pending, totp_pending = NULL' : '') . ' WHERE id = ?', [$step, now(), $u['id']]);
+      new_session((int)$u['id'], 'full', (int)$u['cred_ver']); // a new id: the one seen before 2FA is never promoted
+      if ($enrolling) audit((int)$u['id'], 'auth.2fa_enrolled', $u['email'], 'Ikki bosqichli himoya ulandi');
+      audit((int)$u['id'], 'auth.login', $u['email']);
+      return 'ok';
+    });
+    if ($r === 'rate') { cookie('', 0); fail(429, 'rate'); }
+    if ($r === 'gone') { cookie('', 0); fail(401, 'no_session'); }
+    if ($r === 'bad') fail(422, 'mfa_verification_failed');
+    out(200, ['ok' => true]);
+  }
+
+  if ($method === 'GET' && $path === '/me') { $s = need('full', false); out(200, me($s)); }
+
+  if ($method === 'POST' && $path === '/password') {
+    $s = need('full', false);
+    $pw = (string)($body['password'] ?? '');
+    if (!pw_ok($pw)) fail(422, 'weak_password');
+    if (password_verify($pw, $s['pw_hash'])) fail(422, 'same_password');
+    if (stripos($pw, explode('@', $s['email'])[0]) !== false && strlen(explode('@', $s['email'])[0]) >= 4) fail(422, 'weak_password');
+    $hash = pw_hash($pw);
+    tx(function () use ($s, $hash) {
+      $u = lock_user((int)$s['id']);
+      if ((int)$u['cred_ver'] !== (int)$s['s_ver']) fail(401, 'no_session');
+      q('UPDATE fn_users SET pw_hash = ?, must_change = 0, cred_ver = cred_ver + 1 WHERE id = ?', [$hash, $u['id']]);
+      q('UPDATE fn_sessions SET cred_ver = ? WHERE id = ?', [(int)$u['cred_ver'] + 1, $s['sid']]);
+      q('DELETE FROM fn_sessions WHERE user_id = ? AND id <> ?', [$u['id'], $s['sid']]); // other devices must sign in again
+      audit((int)$u['id'], 'auth.password', $u['email'], 'Parol almashtirildi');
+    });
+    out(200, ['ok' => true]);
+  }
+
+  if ($method === 'POST' && $path === '/logout') {
+    $s = session();
+    if ($s) tx(function () use ($s) { q('DELETE FROM fn_sessions WHERE id = ?', [$s['sid']]); if ($s['stage'] === 'full') audit((int)$s['id'], 'auth.logout', $s['email']); });
+    cookie('', 0);
+    out(200, ['ok' => true]);
+  }
+
+  /* ---------- administration (role admin, full session, own password set) ---------- */
+  if (str_starts_with($path, '/admin/')) {
+    $a = need('full');
+    if ($a['role'] !== 'admin') fail(403, 'forbidden');
+    if ($method === 'GET' && $path === '/admin/users') out(200, array_map('public_user', q('SELECT * FROM fn_users ORDER BY full_name')->fetchAll()));
+    if ($method === 'GET' && $path === '/admin/audit') out(200, q('SELECT a.id, a.at, a.kind, a.object, a.basis, a.ip, u.full_name FROM fn_audit a LEFT JOIN fn_users u ON u.id = a.user_id ORDER BY a.id DESC LIMIT 300')->fetchAll());
+    if ($method === 'POST' && $path === '/admin/users') {
+      $f = account_fields($body);
+      if (q('SELECT 1 FROM fn_users WHERE email = ?', [$f['email']])->fetchColumn()) fail(409, 'email_exists');
+      $pw = temp_password();
+      $hash = pw_hash($pw);
+      tx(function () use ($f, $a, $hash) {
+        q('INSERT INTO fn_users (email, full_name, role, scope_org, scope_group, pw_hash, created_by) VALUES (?,?,?,?,?,?,?)',
+          [$f['email'], $f['full_name'], $f['role'], $f['scope_org'], $f['scope_group'], $hash, $a['id']]);
+        audit((int)$a['id'], 'admin.user_created', $f['email'], $f['role'] . ' ' . ($f['scope_group'] ?? $f['scope_org'] ?? 'republic'));
+      });
+      out(200, ['email' => $f['email'], 'password' => $pw]);
+    }
+    if ($method === 'POST' && preg_match('#^/admin/users/(\d+)/(reset|active)$#', $path, $m)) {
+      $u = q('SELECT * FROM fn_users WHERE id = ?', [(int)$m[1]])->fetch();
+      if (!$u) fail(404, 'not_found');
+      if ((int)$u['id'] === (int)$a['id']) fail(422, 'not_self');
+      if ($m[2] === 'reset') {
+        $pw = temp_password(); $mfa = !empty($body['mfa']); $hash = pw_hash($pw);
+        tx(function () use ($u, $a, $mfa, $hash) {
+          lock_user((int)$u['id']);
+          q('UPDATE fn_users SET pw_hash = ?, must_change = 1, fails = 0, mfa_fails = 0, locked_until = NULL, cred_ver = cred_ver + 1' . ($mfa ? ', totp = NULL, totp_pending = NULL, totp_step = 0' : '') . ' WHERE id = ?', [$hash, $u['id']]);
+          q('DELETE FROM fn_sessions WHERE user_id = ?', [$u['id']]);
+          audit((int)$a['id'], 'admin.password_reset', $u['email'], $mfa ? 'Parol va 2FA tiklandi' : 'Vaqtinchalik parol berildi');
+        });
+        out(200, ['email' => $u['email'], 'password' => $pw]);
+      }
+      $on = !empty($body['active']);
+      tx(function () use ($u, $a, $on) {
+        q('UPDATE fn_users SET active = ?, cred_ver = cred_ver + ? WHERE id = ?', [$on ? 1 : 0, $on ? 0 : 1, $u['id']]);
+        if (!$on) q('DELETE FROM fn_sessions WHERE user_id = ?', [$u['id']]);
+        audit((int)$a['id'], $on ? 'admin.user_on' : 'admin.user_off', $u['email']);
+      });
+      out(200, ['ok' => true]);
+    }
+  }
+  fail(404, 'not_found');
+} catch (Throwable $e) {
+  error_log('fn api: ' . $e->getMessage());
+  fail(500, 'server');
+}

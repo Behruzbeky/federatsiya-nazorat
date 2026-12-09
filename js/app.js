@@ -48,7 +48,7 @@ function wireLogin() {
    temporary one is still in use -> role and scope from the profile in the database. */
 let auth = null; // the auth module, loaded only in server mode
 const errText = (e) => t({ invalid_credentials: 'err_invalid', invalid_grant: 'err_invalid', rate: 'err_rate', network: 'err_network',
-  mfa_verification_failed: 'err_mfa', mfa: 'err_mfa', weak_password: 'pwRules', same_password: 'err_samePw', no_profile: 'err_noprofile', user_banned: 'err_noprofile' }[e && e.code] || 'err_server');
+  mfa_verification_failed: 'err_mfa', mfa: 'err_mfa', weak_password: 'pwRules', same_password: 'err_samePw', no_profile: 'err_noprofile', user_banned: 'err_noprofile', no_session: 'sessionLost' }[e && e.code] || 'err_server');
 function roleFromProfile(p) {
   const tpl = ROLES.find((r) => r.id === p.role && r.id !== 'overview');
   if (!tpl) return null;
@@ -85,7 +85,7 @@ async function finishLogin(restored) {
   idleAt = Date.now();
   const p = await auth.profile();
   const role = p && roleFromProfile(p);
-  if (!role) { await auth.signOut(); throw Object.assign(new Error(), { code: 'no_profile' }); }
+  if (!role) { await Promise.resolve(auth.signOut()).catch(() => {}); throw Object.assign(new Error(), { code: 'no_profile' }); }
   if (p.must_change_password) { flow = { step: 'pw', role }; stepNewPw(); return; }
   if (!restored) auth.audit('login');
   enter(role, restored);
@@ -95,14 +95,14 @@ const renderFlow = () => (flow.step === 'pw' ? stepNewPw() : flow.step === 'cred
 function serverLogin() {
   const f = $('#loginForm'); f.dataset.server = '1';
   stepCreds();
-  f.addEventListener('click', (e) => { if (e.target.closest('[data-auth=cancel]')) { auth?.signOut(); flow = { step: 'creds' }; stepCreds(); } });
+  f.addEventListener('click', (e) => { if (e.target.closest('[data-auth=cancel]')) { Promise.resolve(auth?.signOut()).catch(() => {}); flow = { step: 'creds' }; stepCreds(); } });
   f.addEventListener('submit', async (event) => {
     event.preventDefault();
     const v = Object.fromEntries(new FormData(f));
     if ($('#lgErr')) $('#lgErr').hidden = true; // an old message must not stand in for the new answer
     busy(true);
     try {
-      auth ||= await import('./auth.js');
+      auth ||= await import(AUTH.api === 'php' ? './auth-php.js' : './auth.js');
       if (flow.step === 'creds') {
         const st = await auth.signIn(v.email.trim(), v.password);
         if (st.step === 'done') return await finishLogin(false);
@@ -128,10 +128,10 @@ function serverLogin() {
 }
 async function restoreServerSession() {
   try {
-    auth = await import('./auth.js');
+    auth = await import(AUTH.api === 'php' ? './auth-php.js' : './auth.js');
     if (await auth.isDuplicateTab()) { $('#login').hidden = false; showErr(t('dupTab')); return; }
     await auth.refresh(); if (auth.aal() !== 'aal2') throw new Error(); await finishLogin(true); }
-  catch (e) { await auth?.signOut(); $('#login').hidden = false; if (e && e.code === 'no_profile') showErr(e); }
+  catch (e) { await Promise.resolve(auth?.signOut()).catch(() => {}); $('#login').hidden = false; if (e && e.code === 'no_profile') showErr(e); }
   if (!S.role) $('#login').hidden = false;
 }
 // sign out after 30 minutes without keyboard, mouse or touch activity
@@ -154,7 +154,7 @@ function enter(role, restored = false) {
   route();
 }
 function logout() {
-  if (AUTH.server && auth) { auth.signOut({ logAudit: !!S.role }); flow = { step: 'creds' }; }
+  if (AUTH.server && auth) { Promise.resolve(auth.signOut({ logAudit: !!S.role })).catch(() => toast(t('logoutFailed'), 'bad')); flow = { step: 'creds' }; }
   S.role = null; try { sessionStorage.removeItem('fn.role'); } catch (e) { /* ignore */ }
   $('#app').hidden = true; $('#login').hidden = false; document.body.classList.remove('in-app');
   closeDrawer(); applyStatic(); history.replaceState(null, '', location.pathname);
@@ -301,7 +301,7 @@ if (document.fonts) document.fonts.ready.then(() => syncSegments());
 let saved = null;
 try { saved = sessionStorage.getItem('fn.role'); } catch (e) { /* ignore */ }
 let hasAuth = false; try { hasAuth = !!sessionStorage.getItem('fn.auth'); } catch (e) { /* ignore */ }
-if (AUTH.server) { if (hasAuth) restoreServerSession(); else $('#login').hidden = false; }
+if (AUTH.server) { if (hasAuth || AUTH.api === 'php') restoreServerSession(); else $('#login').hidden = false; } // php: the session cookie is invisible to the page
 else if (saved && ROLES.find((r) => r.id === saved)) enter(ROLES.find((r) => r.id === saved), true);
 else $('#login').hidden = false;
 // warm the dashboard module while the user is on the login screen

@@ -1,6 +1,7 @@
 import { t, mon } from '../i18n.js';
 import { esc, num, icon, card, toast, date } from '../ui.js';
 import { ROLES, can, log } from '../store.js';
+import { AUTH } from '../config.js';
 import { RULES, TARIFFS, YEAR, MONTHS, isWorkday, nthWorkday, HOLIDAY_INFO, HOLIDAY_EDITS, saveHolidayEdits } from '../data.js';
 
 const PERMS = ['view', 'edit', 'approve', 'audit', 'admin'];
@@ -40,10 +41,11 @@ export function render() {
     <div class="note">${icon('clock', 16)}<span>${esc(t('holidaysNote'))}</span></div>`);
   return `<div class="page-h"><div><h1>${t('settings')}</h1></div></div>
     <div class="grid g2" style="margin-bottom:14px">${rules}${roles}</div><div class="grid g2" style="margin-bottom:14px">${tariffs}${cal}</div><div class="grid g2">${holidays}</div>
-    ${card(t('resetDemo'), `<p class="muted small">${esc(t('resetNote'))}</p><button class="btn" type="button" data-action="resetDemo"><span>${esc(t('resetDemo'))}</span></button>`, { cls: "reset-card" })}`;
+    ${AUTH.server ? (AUTH.api === 'php' && can('admin') ? '<div id="accounts" style="margin-top:14px"></div>' : '') : `${card(t('resetDemo'), `<p class="muted small">${esc(t('resetNote'))}</p><button class="btn" type="button" data-action="resetDemo"><span>${esc(t('resetDemo'))}</span></button>`, { cls: "reset-card" })}`}`;
 }
 
 export function mount(el) {
+  const acc = el.querySelector('#accounts'); if (acc) import('./accounts.js').then((m) => m.mount(acc));
   const apply = (edits, text) => {
     if (!can('admin')) return;
     if (!saveHolidayEdits(edits)) { toast(t('storageBlocked'), 'bad'); return; }

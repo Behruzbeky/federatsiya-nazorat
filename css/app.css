@@ -293,3 +293,7 @@ body.in-app .glow { opacity: calc(.14 * var(--glow-op)); }
 .login-err { color: var(--bad-t); font-weight: 600; font-size: 13.5px; margin: 10px 0 0; }
 .lg-h { font-size: 16px; margin: 0 0 6px; }
 .mfa-qr { display: block; margin: 8px auto; background: #fff; border-radius: 8px; padding: 6px; }
+.acc-form { display: grid; grid-template-columns: 1.3fr 1.3fr 1fr 1.2fr auto; gap: 10px; align-items: end; margin: 14px 0 6px; }
+.acc-form .field { margin: 0; }
+@media (max-width: 900px) { .acc-form { grid-template-columns: 1fr; } }
+.acc-pw { font-size: 22px; font-weight: 700; letter-spacing: .04em; padding: 12px; border-radius: 10px; background: var(--glass); text-align: center; user-select: all; }

@@ -1,0 +1,133 @@
+// Real sign-in on the PHP server, end to end: local PHP 8.2 + MariaDB, the app in php mode, Playwright.
+//   PLAYWRIGHT=... PHP=<php.exe> MYSQL=<mariadb.exe> node scripts/qa/php-auth.cjs
+// Needs a MariaDB on 127.0.0.1:3307 with database fn_test for user fn/fnpass (see the notes in the commit).
+const { spawn, execFileSync } = require('child_process'), path = require('path'), fs = require('fs'), os = require('os'), crypto = require('crypto');
+const { chromium } = require(process.env.PLAYWRIGHT || 'playwright');
+const ROOT = path.join(__dirname, '..', '..'), PORT = 8791, BASE = `http://localhost:${PORT}`;
+const PHP = process.env.PHP || 'php', MYSQL = process.env.MYSQL || 'mariadb';
+const fails = []; const ok = (c, w) => { console.log((c ? 'ok   ' : 'FAIL ') + w); if (!c) fails.push(w); };
+const B32 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+const unb32 = (s) => { let bits = ''; for (const c of s) bits += B32.indexOf(c).toString(2).padStart(5, '0'); const o = []; for (let i = 0; i + 8 <= bits.length; i += 8) o.push(parseInt(bits.slice(i, i + 8), 2)); return Buffer.from(o); };
+const totp = (sec, dt = 0) => { const c = Buffer.alloc(8); c.writeBigUInt64BE(BigInt(Math.floor((Date.now() + dt) / 30000))); const h = crypto.createHmac('sha1', unb32(sec)).update(c).digest(); const o = h[19] & 15; return String((h.readUInt32BE(o) & 0x7fffffff) % 1e6).padStart(6, '0'); };
+const sql = (q) => execFileSync(MYSQL, ['-ufn', '-pfnpass', '-h127.0.0.1', '-P3307', '-N', '-B', 'fn_test', '-e', q], { encoding: 'utf8' });
+
+(async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fnphp-')); const TOKEN = crypto.randomBytes(24).toString('hex'), AUDIT = crypto.randomBytes(32).toString('hex');
+  fs.copyFileSync(path.join(ROOT, 'server/php/app.php'), path.join(dir, 'app.php'));
+  fs.writeFileSync(path.join(dir, 'config.php'), `<?php return ['db_host' => '127.0.0.1;port=3307', 'db_name' => 'fn_test', 'db_user' => 'fn', 'db_pass' => 'fnpass', 'totp_key' => '${crypto.randomBytes(32).toString('base64')}', 'audit_key' => '${AUDIT}', 'setup_token' => '${TOKEN}'];`);
+  sql('DROP TABLE IF EXISTS fn_sessions, fn_attempts, fn_audit, fn_users, fn_meta');
+  const srv = spawn(PHP, ['-S', `localhost:${PORT}`, '-t', ROOT, path.join(__dirname, 'php-router.php')], { env: { ...process.env, FN_APP_DIR: dir }, stdio: ['ignore', 'ignore', 'pipe'] });
+  let phpErr = ''; srv.stderr.on('data', (d) => { const s = String(d); if (/Fatal|Warning|Notice|Deprecated|fn api/.test(s)) phpErr += s; });
+  await new Promise((r) => setTimeout(r, 900));
+  const post = (p, body, h = {}) => fetch(BASE + '/api' + p, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-FN': '1', ...h }, body: JSON.stringify(body) });
+  const b = await chromium.launch(); const errs = [];
+  try {
+    // first administrator
+    ok((await post('/setup', { full_name: 'Admin', email: 'admin@nazorat.test' }, { 'X-FN-Setup': 'wrong'.repeat(10) })).status === 403, 'setup: wrong token refused');
+    const su = await (await post('/setup', { full_name: 'Bosh administrator', email: 'admin@nazorat.test' }, { 'X-FN-Setup': TOKEN })).json();
+    ok(/^([A-Za-z2-9]{4}-){3}[A-Za-z2-9]{4}$/.test(su.password || ''), 'setup: first admin with a temporary password');
+    ok((await post('/setup', { full_name: 'X', email: 'x@nazorat.test' }, { 'X-FN-Setup': TOKEN })).status === 409, 'setup: works only once');
+    ok((await fetch(BASE + '/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })).status === 403, 'POST without X-FN header refused (CSRF)');
+    ok((await post('/login', {}, { Origin: 'https://evil.example' })).status === 403, 'foreign Origin refused');
+    ok(/argon2id/.test(sql("SELECT pw_hash FROM fn_users LIMIT 1")), 'passwords stored as Argon2id hashes');
+
+    const ctx = await b.newContext({ viewport: { width: 1366, height: 800 } }); const p = await ctx.newPage();
+    p.on('pageerror', (e) => errs.push(e.message));
+    const err = async () => { await p.waitForSelector('#lgErr:not([hidden])', { timeout: 6000 }); return p.locator('#lgErr').innerText(); };
+    const submit = () => p.click('#loginForm [type=submit]');
+    const creds = async (e, pw) => { await p.fill('[name=email]', e); await p.fill('[name=password]', pw); await submit(); };
+    const enrolAndIn = async (e, pw, newPw) => {
+      await creds(e, pw); await p.waitForSelector('.mfa-qr'); const sec = (await p.locator('code.mono').innerText()).trim();
+      await p.fill('[name=code]', totp(sec)); await submit(); if (newPw) { await p.waitForSelector('[name=pw1]'); await p.fill('[name=pw1]', newPw); await p.fill('[name=pw2]', newPw); await submit(); }
+      await p.waitForSelector('.page'); return sec;
+    };
+    await p.goto(BASE + '/'); await p.evaluate(() => localStorage.setItem('fn.lang', 'ru')); await p.reload();
+    await p.waitForSelector('[name=email]');
+    ok(await p.locator('#roleList').count() === 0 && !(await p.content()).includes('data-action="resetDemo"'), 'sign-in screen: no role picker, no demo reset');
+    await creds('admin@nazorat.test', 'wrong-password'); ok((await err()).includes('Неверная'), 'wrong password');
+    await creds('nobody@nazorat.test', 'whatever-pass'); ok((await err()).includes('Неверная'), 'unknown e-mail: same message');
+    await creds('admin@nazorat.test', su.password); await p.waitForSelector('.mfa-qr');
+    ok(await p.locator('.mfa-qr').evaluate((i) => i.complete && i.naturalWidth > 0), 'QR code drawn in the browser');
+    const asec = (await p.locator('code.mono').innerText()).trim();
+    await p.fill('[name=code]', '123456'); await submit(); ok((await err()).includes('Код'), 'wrong 2FA code');
+    await p.fill('[name=code]', totp(asec)); await submit(); await p.waitForSelector('[name=pw1]');
+    ok((await fetch(BASE + '/api/admin/users')).status === 401, 'admin API closed without the session cookie');
+    await p.fill('[name=pw1]', 'short'); await p.fill('[name=pw2]', 'short'); await submit(); ok(await p.locator('[name=pw1]').count() === 1, 'short password blocked');
+    await p.fill('[name=pw1]', 'Admin-is-in-it-2026'); await p.fill('[name=pw2]', 'Admin-is-in-it-2026'); await submit(); ok((await err()).includes('почт'), 'password containing the e-mail name refused');
+    await p.fill('[name=pw1]', su.password); await p.fill('[name=pw2]', su.password); await submit(); ok((await err()).includes('отличаться'), 'same password refused');
+    await p.fill('[name=pw1]', 'Bosh-Nazorat-2026x'); await p.fill('[name=pw2]', 'Bosh-Nazorat-2026x'); await submit(); await p.waitForSelector('.page');
+    ok((await p.locator('#top').innerText()).includes('Bosh administrator'), 'admin signed in');
+    const cookies = await ctx.cookies(); const sid = cookies.find((c) => c.name === 'fn_sid');
+    ok(sid && sid.httpOnly && sid.secure && sid.sameSite === 'Strict' && sid.path === '/api/', 'session cookie: HttpOnly, Secure, SameSite=Strict, /api/ only');
+    ok(!(await p.evaluate(() => JSON.stringify(localStorage) + JSON.stringify(sessionStorage))).match(/[0-9a-f]{64}/), 'no session token in browser storage');
+
+    // create a user in Settings
+    await p.evaluate(() => { location.hash = '#/settings'; }); await p.waitForSelector('#accNew');
+    await p.fill('#accNew [name=full_name]', 'D. Rahimova'); await p.fill('#accNew [name=email]', 'acc@nazorat.test');
+    await p.selectOption('#accNew [name=role]', 'acc'); await p.selectOption('#accNew [name=scope]', 'R10-S1'); await p.click('#accNew [type=submit]');
+    await p.waitForSelector('.acc-pw'); const tmp = (await p.locator('.acc-pw').innerText()).trim(); ok(/^([A-Za-z2-9]{4}-){3}[A-Za-z2-9]{4}$/.test(tmp), 'new user: temporary password shown once');
+    await p.click('[data-acc=close]'); await p.waitForTimeout(400);
+    await p.fill('#accNew [name=full_name]', 'Dup'); await p.fill('#accNew [name=email]', 'acc@nazorat.test'); await p.selectOption('#accNew [name=role]', 'head'); await p.click('#accNew [type=submit]');
+    await p.waitForSelector('.toast'); ok((await p.locator('.toast').last().innerText()).includes('уже есть'), 'duplicate e-mail refused');
+    ok((await p.locator('#accounts tbody tr').count()) === 2, 'list shows both accounts');
+    await p.click('[data-action=logout]'); await p.waitForSelector('[name=email]');
+
+    // the new person: temporary password -> 2FA -> own password; no admin powers
+    const usec = await enrolAndIn('acc@nazorat.test', tmp, 'Rahimova-Own-Pass-1');
+    ok((await p.locator('#top').innerText()).includes('Rahimova'), 'accountant signed in with own password');
+    await p.evaluate(() => { location.hash = '#/settings'; }); await p.waitForTimeout(600); ok(await p.locator('#accounts').count() === 0, 'accountant: no user administration');
+    ok((await p.evaluate(() => fetch('/api/admin/users').then((r) => r.status))) === 403, 'admin API refused to the accountant');
+    await p.reload(); await p.waitForSelector('.page'); ok((await p.locator('#top').innerText()).includes('Rahimova'), 'reload keeps the session');
+    await p.click('[data-action=logout]'); await p.waitForSelector('[name=email]'); await p.reload(); await p.waitForTimeout(700);
+    ok(await p.locator('[name=email]').isVisible(), 'after sign-out a reload shows sign-in');
+    // the same 2FA code cannot be used twice
+    const used = totp(usec); await creds('acc@nazorat.test', 'Rahimova-Own-Pass-1'); await p.waitForSelector('[name=code]');
+    await p.fill('[name=code]', used); await submit(); ok((await err()).includes('Код'), 'a 2FA code already used is refused');
+    await p.click('[data-auth=cancel]'); await p.waitForSelector('[name=email]');
+    // lockout after 5 wrong passwords, even with the right one afterwards
+    for (let i = 0; i < 5; i++) { await creds('acc@nazorat.test', 'bad-password-' + i); await err(); }
+    await creds('acc@nazorat.test', 'Rahimova-Own-Pass-1'); ok((await err()).includes('попыток'), 'account locked for 15 min after 5 wrong passwords');
+
+    // admin: reset password + 2FA (also unlocks), then switch off
+    await enrolAndIn2(); async function enrolAndIn2() { await creds('admin@nazorat.test', 'Bosh-Nazorat-2026x'); await p.waitForSelector('[name=code]'); await p.fill('[name=code]', totp(asec, 30000)); await submit(); await p.waitForSelector('.page'); }
+    await p.evaluate(() => { location.hash = '#/settings'; }); await p.waitForSelector('#accounts tbody tr');
+    const row = p.locator('#accounts tbody tr', { hasText: 'acc@nazorat.test' });
+    await row.locator('[data-acc^="reset2:"]').click(); await row.locator('[data-acc^="reset2:"]').click(); await p.waitForSelector('.acc-pw');
+    const tmp2 = (await p.locator('.acc-pw').innerText()).trim(); await p.click('[data-acc=close]');
+    await p.click('[data-action=logout]'); await p.waitForSelector('[name=email]');
+    await creds('acc@nazorat.test', tmp2); await p.waitForSelector('.mfa-qr'); ok(true, 'after reset with 2FA: unlocked, new temporary password, phone app set up again');
+    await p.click('[data-auth=cancel]'); await p.waitForSelector('[name=email]');
+    await enrolAndIn2b(); async function enrolAndIn2b() { await creds('admin@nazorat.test', 'Bosh-Nazorat-2026x'); await p.waitForSelector('[name=code]'); await p.waitForTimeout(31000); await p.fill('[name=code]', totp(asec, 30000)); await submit(); await p.waitForSelector('.page'); }
+    await p.evaluate(() => { location.hash = '#/settings'; }); await p.waitForSelector('#accounts tbody tr');
+    await p.locator('#accounts tbody tr', { hasText: 'acc@nazorat.test' }).locator('[data-acc^="off:"]').click(); await p.waitForTimeout(600);
+    ok((await p.locator('#accounts tbody tr', { hasText: 'acc@nazorat.test' }).innerText()).includes('Отключ'), 'switched off in the list');
+    await p.click('[data-action=logout]'); await p.waitForSelector('[name=email]');
+    await creds('acc@nazorat.test', tmp2); ok((await err()).length > 10, 'switched-off account cannot sign in');
+
+    // audit journal: every entry chained with HMAC
+    const rows = sql('SELECT at, IFNULL(user_id,""), kind, IFNULL(object,""), IFNULL(basis,""), IFNULL(ip,""), IFNULL(prev_hash,""), hash FROM fn_audit ORDER BY id').trim().split('\n').map((l) => l.split('\t'));
+    let prev = null, chain = true;
+    for (const [at, uid, kind, obj, basis, ipa, ph, h] of rows) {
+      const exp = crypto.createHmac('sha256', AUDIT).update([prev ?? 'GENESIS', at, uid, kind, obj, basis, ipa].join('\x1f')).digest('hex');
+      if (exp !== h || (ph || null) !== prev) chain = false; prev = h;
+    }
+    const kinds = rows.map((r) => r[2]);
+    ok(chain && rows.length > 8, `audit: ${rows.length} entries, HMAC chain intact`);
+    ok(['admin.setup', 'auth.2fa_enrolled', 'auth.login', 'auth.password', 'admin.user_created', 'auth.logout', 'auth.locked', 'admin.password_reset', 'admin.user_off'].every((k) => kinds.includes(k)), 'audit has setup, 2FA, logins, passwords, creation, lockout, reset, switch-off');
+    // server-side protections, straight against the API
+    const sess = async (email, pw) => { const r = await post('/login', { email, password: pw }); const c = (r.headers.get('set-cookie') || '').split(';')[0]; return { status: r.status, c }; };
+    const withC = (c) => ({ Cookie: c });
+    sql("UPDATE fn_users SET active = 1, cred_ver = cred_ver + 1, locked_until = NULL, fails = 0 WHERE email = 'acc@nazorat.test'");
+    const s1 = await sess('acc@nazorat.test', tmp2); ok(s1.status === 200 && s1.c.startsWith('fn_sid='), 'API sign-in gives a session cookie');
+    sql("UPDATE fn_users SET cred_ver = cred_ver + 1 WHERE email = 'acc@nazorat.test'"); // what a reset or switch-off does
+    ok((await post('/mfa/enroll', {}, withC(s1.c))).status === 401, 'a session begun before a reset is dead');
+    const sA = await sess('acc@nazorat.test', tmp2), sB = await sess('acc@nazorat.test', tmp2);
+    for (let i = 0; i < 3; i++) await post('/mfa/verify', { code: '000000' }, withC(sA.c));
+    const r4 = await post('/mfa/verify', { code: '000000' }, withC(sB.c)); const r5 = await post('/mfa/verify', { code: '000000' }, withC(sB.c));
+    ok(r4.status === 422 && r5.status === 429, '5 wrong 2FA codes across two sessions lock the account');
+    ok((await sess('acc@nazorat.test', tmp2)).status === 429, 'locked account: even the right password waits 15 min');
+    ok(errs.length === 0, 'no page errors ' + errs.join('; '));
+    ok(!phpErr, 'no PHP warnings ' + phpErr.slice(0, 300));
+  } finally { await b.close(); srv.kill(); fs.rmSync(dir, { recursive: true, force: true }); }
+  console.log(fails.length ? `\n${fails.length} FAILED` : '\nall passed'); process.exit(fails.length ? 1 : 0);
+})();

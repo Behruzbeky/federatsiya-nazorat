@@ -1,4 +1,4 @@
-# Federatsiya Nazorat demo on shared hosting (Apache). Uploaded as .htaccess by scripts/deploy-shared.py.
+# Federatsiya Nazorat on shared hosting (Apache). Uploaded as .htaccess by scripts/deploy-shared.py.
 Options -Indexes
 DirectoryIndex index.html
 
@@ -6,6 +6,9 @@ RewriteEngine On
 # HTTPS only
 RewriteCond %{HTTPS} !=on
 RewriteRule ^ https://%{HTTP_HOST}%{REQUEST_URI} [R=301,L]
+# sign-in API: every /api/... request goes to the one PHP entry point; no other PHP file can run
+RewriteRule ^api/index\.php$ - [L]
+RewriteRule ^api/ api/index.php [L]
 # nothing outside the published app files: dotfiles and any non-whitelisted extension are refused
 RewriteRule (^|/)\. - [F]
 RewriteCond %{REQUEST_URI} !(^/$|\.(html|js|css|png|webp|jpg|woff2?|ttf|svg|ico|csv)$)
