@@ -8,11 +8,14 @@ psql_db() { docker exec -i supabase-db psql -h localhost -U postgres -d postgres
 
 if [ "$(psql_db -tAc "select to_regclass('public.organizations') is not null")" = "t" ]; then
   echo "Schema already installed. To change it, write a new migration file; do not re-run schema.sql."
+  # sign-in functions are idempotent: bring an existing install up to date, then republish with real sign-in
+  { echo 'begin;'; cat "$APP/supabase/auth.sql"; echo 'commit;'; } | psql_db
+  bash "$APP/deploy/04-deploy-app.sh"
   exit 0
 fi
 
 # one transaction: either everything is created or nothing
-{ echo 'begin;'; cat "$APP/supabase/schema.sql" "$APP/supabase/hardening.sql"; echo 'commit;'; } | psql_db
+{ echo 'begin;'; cat "$APP/supabase/schema.sql" "$APP/supabase/hardening.sql" "$APP/supabase/auth.sql"; echo 'commit;'; } | psql_db
 echo "Tables, policies and triggers created."
 
 # audit HMAC key: random, stored encrypted in Vault, never shown to the app
@@ -37,3 +40,6 @@ echo
 echo "Keep a copy of the audit key OFF the server (needed to verify the audit log after a restore):"
 echo "  docker exec supabase-db psql -h localhost -U postgres -tAc \"select decrypted_secret from vault.decrypted_secrets where name='audit_hmac_key'\""
 echo "Next: bash $APP/deploy/05-backup.sh --install"
+
+# tables and sign-in functions are in place: publish the app again with real sign-in switched on
+bash "$APP/deploy/04-deploy-app.sh"

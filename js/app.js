@@ -3,6 +3,7 @@ import { t, setLang, getLang } from './i18n.js';
 import { icon, esc, segmented, syncSegments, closeDrawer, themeBtn, toast } from './ui.js';
 import { storageProblem, resetDemo } from './local-records.js';
 import { S, ROLES, metrics, bank, members, societies, resetCache, log, orgName, regionName, can } from './store.js';
+import { AUTH } from './config.js';
 
 const $ = (s) => document.querySelector(s);
 const ALL_NAV = ['dashboard', 'members', 'fees', 'bank', 'distribution', 'transfers', 'groups', 'contacts', 'reconciliation', 'reports', 'alerts', 'audit', 'settings'];
@@ -17,6 +18,7 @@ function applyStatic() {
   $('#themeLogin').innerHTML = themeBtn();
   $('#loginFlow').innerHTML = ['p1', 'p2', 'p3', 'p4', 'p5', 'p6', 'p7', 'p8'].map((k, i) => `<li style="animation-delay:${0.15 + i * 0.06}s"><b>${i + 1}</b>${esc(t(k))}</li>`).join('');
   renderRoles();
+  if (AUTH.server && !S.role && $('#loginForm').dataset.server) renderFlow(); // language switch redraws the current step
   requestAnimationFrame(() => syncSegments());
 }
 const langSeg = () => segmented('lang', [['uz', 'Oʻz'], ['ru', 'Ру'], ['en', 'En']], getLang());
@@ -24,6 +26,7 @@ const langSeg = () => segmented('lang', [['uz', 'Oʻz'], ['ru', 'Ру'], ['en', 
 /* ---------------- Login ---------------- */
 let pickedRole = ROLES.find((r) => r.id === 'head');
 function renderRoles() {
+  if (!$('#roleList')) return; // server mode: the form holds the sign-in steps instead
   $('#roleList').innerHTML = ROLES.map((r) => `<button type="button" class="role ${r.id === pickedRole.id ? 'on' : ''}" data-role="${r.id}">${esc(t(r.key))}<small>${esc(scopeLabel(r))}</small></button>`).join('');
 }
 function scopeLabel(r) {
@@ -33,21 +36,122 @@ function scopeLabel(r) {
   return orgName(id);
 }
 function wireLogin() {
+  if (AUTH.server) { serverLogin(); return; }
   $('#loginForm').addEventListener('submit', (event) => {
     event.preventDefault();
     enter(pickedRole);
   });
 }
 
+/* ---------------- Real sign-in (server mode) ----------------
+   e-mail + password -> authenticator code (QR enrolment the first time) -> new password if the admin's
+   temporary one is still in use -> role and scope from the profile in the database. */
+let auth = null; // the auth module, loaded only in server mode
+const errText = (e) => t({ invalid_credentials: 'err_invalid', invalid_grant: 'err_invalid', rate: 'err_rate', network: 'err_network',
+  mfa_verification_failed: 'err_mfa', mfa: 'err_mfa', weak_password: 'pwRules', same_password: 'err_samePw', no_profile: 'err_noprofile' }[e && e.code] || 'err_server');
+function roleFromProfile(p) {
+  const tpl = ROLES.find((r) => r.id === p.role && r.id !== 'overview');
+  if (!tpl) return null;
+  const scope = p.scope_group ? ['group', p.scope_group] : !p.scope_org || p.scope_org === 'CENTER' ? ['republic'] : /^R\d+$/.test(p.scope_org) ? ['region', p.scope_org] : ['society', p.scope_org];
+  // only the central roles may be republic-wide; a regional or society role without its organisation gets nothing
+  if (scope[0] === 'republic' && tpl.scope[0] !== 'republic') return null;
+  return { ...tpl, scope, user: p.full_name };
+}
+function loginStep(html) {
+  const f = $('#loginForm'); f.setAttribute('autocomplete', 'on');
+  f.innerHTML = `<div class="step">${html}<p class="login-err" id="lgErr" role="alert" hidden></p></div>`;
+  f.querySelector('input')?.focus();
+}
+function showErr(e) { const el = $('#lgErr'); if (el) { el.textContent = typeof e === 'string' ? e : errText(e); el.hidden = false; } }
+function busy(on) { $('#loginForm').querySelectorAll('button, input').forEach((x) => { x.disabled = on; }); }
+const stepCreds = () => loginStep(`<label class="field"><span>${esc(t('email'))}</span><input name="email" type="email" autocomplete="username" required maxlength="200" spellcheck="false"></label>
+  <label class="field"><span>${esc(t('password'))}</span><input name="password" type="password" autocomplete="current-password" required maxlength="200"></label>
+  <button class="btn primary block" type="submit">${esc(t('signIn'))}</button>`);
+function stepMfa(state, extra = {}) {
+  const enrol = state.step === 'enroll';
+  loginStep(`<h3 class="lg-h">${esc(t(enrol ? 'mfaEnrollTitle' : 'otpTitle'))}</h3>
+    <p class="muted small">${esc(t(enrol ? 'mfaEnrollHint' : 'mfaChallengeHint'))}</p>
+    ${enrol ? `<img class="mfa-qr" src="${esc(extra.qr)}" alt="QR" width="180" height="180"><p class="muted small">${esc(t('mfaSecret'))}: <code class="mono">${esc(extra.secret)}</code></p>` : ''}
+    <label class="field"><span>${esc(t('mfaCode'))}</span><input name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required></label>
+    <button class="btn primary block" type="submit">${esc(t('next'))}</button>
+    <button class="btn ghost block sm" type="button" data-auth="cancel">${esc(t('back'))}</button>`);
+}
+const stepNewPw = () => loginStep(`<h3 class="lg-h">${esc(t('newPwTitle'))}</h3><p class="muted small">${esc(t('pwRules'))}</p>
+  <label class="field"><span>${esc(t('newPassword'))}</span><input name="pw1" type="password" autocomplete="new-password" minlength="12" maxlength="200" required></label>
+  <label class="field"><span>${esc(t('repeatPassword'))}</span><input name="pw2" type="password" autocomplete="new-password" minlength="12" maxlength="200" required></label>
+  <button class="btn primary block" type="submit">${esc(t('save'))}</button>`);
+
+async function finishLogin(restored) {
+  idleAt = Date.now();
+  const p = await auth.profile();
+  const role = p && roleFromProfile(p);
+  if (!role) { await auth.signOut(); throw Object.assign(new Error(), { code: 'no_profile' }); }
+  if (p.must_change_password) { flow = { step: 'pw', role }; stepNewPw(); return; }
+  if (!restored) auth.audit('login');
+  enter(role, restored);
+}
+let flow = { step: 'creds' };
+const renderFlow = () => (flow.step === 'pw' ? stepNewPw() : flow.step === 'creds' ? stepCreds() : stepMfa(flow, flow));
+function serverLogin() {
+  const f = $('#loginForm'); f.dataset.server = '1';
+  stepCreds();
+  f.addEventListener('click', (e) => { if (e.target.closest('[data-auth=cancel]')) { auth?.signOut(); flow = { step: 'creds' }; stepCreds(); } });
+  f.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const v = Object.fromEntries(new FormData(f));
+    if ($('#lgErr')) $('#lgErr').hidden = true; // an old message must not stand in for the new answer
+    busy(true);
+    try {
+      auth ||= await import('./auth.js');
+      if (flow.step === 'creds') {
+        const st = await auth.signIn(v.email.trim(), v.password);
+        if (st.step === 'done') return await finishLogin(false);
+        flow = st.step === 'enroll' ? { ...st, ...(await auth.enroll()) } : st;
+        stepMfa(flow, flow);
+      } else if (flow.step === 'enroll' || flow.step === 'challenge') {
+        await auth.verify(flow.factorId, v.code.trim());
+        await finishLogin(false);
+      } else if (flow.step === 'pw') {
+        if (v.pw1 !== v.pw2) { busy(false); return showErr(t('pwMismatch')); }
+        await auth.changePassword(v.pw1);
+        auth.audit('login'); // the password change itself is logged by password_changed()
+        enter(flow.role);
+      }
+    } catch (e) {
+      busy(false);
+      if (e.code === 'no_profile' || (flow.step === 'creds' && e.status === 403)) { flow = { step: 'creds' }; stepCreds(); }
+      showErr(e);
+      return;
+    }
+    busy(false);
+  });
+}
+async function restoreServerSession() {
+  try { auth = await import('./auth.js'); await auth.refresh(); if (auth.aal() !== 'aal2') throw new Error(); await finishLogin(true); }
+  catch (e) { await auth?.signOut(); $('#login').hidden = false; if (e && e.code === 'no_profile') showErr(e); }
+  if (!S.role) $('#login').hidden = false;
+}
+// sign out after 30 minutes without keyboard, mouse or touch activity
+let idleAt = Date.now();
+['pointerdown', 'keydown', 'wheel', 'touchstart'].forEach((ev) => addEventListener(ev, () => { idleAt = Date.now(); }, { passive: true }));
+// (also part-way through signing in: an MFA-verified session waiting on the new-password step must not stay open)
+setInterval(() => {
+  if (!AUTH.server || Date.now() - idleAt <= 30 * 60e3 || (!S.role && flow.step === 'creds')) return;
+  logout(); stepCreds(); toast(t('idleOut'), 'warn');
+}, 30e3);
+document.addEventListener('fn-auth-lost', () => { if (S.role || flow.step !== 'creds') { logout(); stepCreds(); toast(t('sessionLost'), 'bad'); } });
+
 function enter(role, restored = false) {
-  S.role = role; resetCache();
-  try { sessionStorage.setItem('fn.role', role.id); } catch (e) { /* ignore */ }
-  if (!restored) log('login', 'Tizimga kirish', role.id); // reopening the tab keeps the session: not a new sign-in
+  S.role = role; resetCache(); idleAt = Date.now();
+  // demo: the picked role is remembered for this tab; server: the refresh token restores the session instead
+  if (!AUTH.server) try { sessionStorage.setItem('fn.role', role.id); } catch (e) { /* ignore */ }
+  if (!restored && !AUTH.server) log('login', 'Tizimga kirish', role.id); // server: the database logs sign-ins // reopening the tab keeps the session: not a new sign-in
   $('#login').hidden = true; $('#app').hidden = false; document.body.classList.add('in-app');
   if (!location.hash) location.hash = '#/dashboard';
   route();
 }
 function logout() {
+  if (AUTH.server && auth) { auth.signOut({ logAudit: !!S.role }); flow = { step: 'creds' }; }
   S.role = null; try { sessionStorage.removeItem('fn.role'); } catch (e) { /* ignore */ }
   $('#app').hidden = true; $('#login').hidden = false; document.body.classList.remove('in-app');
   closeDrawer(); applyStatic(); history.replaceState(null, '', location.pathname);
@@ -193,7 +297,9 @@ document.addEventListener('fn-storage', () => toast(t('storageFull'), 'bad'));
 if (document.fonts) document.fonts.ready.then(() => syncSegments());
 let saved = null;
 try { saved = sessionStorage.getItem('fn.role'); } catch (e) { /* ignore */ }
-if (saved && ROLES.find((r) => r.id === saved)) enter(ROLES.find((r) => r.id === saved), true);
+let hasAuth = false; try { hasAuth = !!sessionStorage.getItem('fn.auth'); } catch (e) { /* ignore */ }
+if (AUTH.server) { if (hasAuth) restoreServerSession(); else $('#login').hidden = false; }
+else if (saved && ROLES.find((r) => r.id === saved)) enter(ROLES.find((r) => r.id === saved), true);
 else $('#login').hidden = false;
 // warm the dashboard module while the user is on the login screen
 setTimeout(() => load('dashboard'), 300);
