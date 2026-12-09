@@ -1,0 +1,28 @@
+# Federatsiya Nazorat demo on shared hosting (Apache). Uploaded as .htaccess by scripts/deploy-shared.py.
+Options -Indexes
+DirectoryIndex index.html
+
+RewriteEngine On
+# HTTPS only
+RewriteCond %{HTTPS} !=on
+RewriteRule ^ https://%{HTTP_HOST}%{REQUEST_URI} [R=301,L]
+# nothing outside the published app files: dotfiles and any non-whitelisted extension are refused
+RewriteRule (^|/)\. - [F]
+RewriteCond %{REQUEST_URI} !(^/$|\.(html|js|css|png|webp|jpg|woff2?|ttf|svg|ico|csv)$)
+RewriteRule ^ - [F]
+
+<IfModule mod_headers.c>
+  Header always set Strict-Transport-Security "max-age=31536000"
+  Header always set X-Content-Type-Options "nosniff"
+  Header always set X-Frame-Options "DENY"
+  Header always set Referrer-Policy "no-referrer"
+  Header always set Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=()"
+  Header always set Cross-Origin-Opener-Policy "same-origin"
+  Header always set Content-Security-Policy "frame-ancestors 'none'; base-uri 'none'; object-src 'none'"
+  <FilesMatch "\.(html|js|css|csv)$">
+    Header set Cache-Control "no-cache"
+  </FilesMatch>
+  <FilesMatch "\.(png|webp|jpg|woff2?|ttf|svg|ico)$">
+    Header set Cache-Control "public, max-age=604800"
+  </FilesMatch>
+</IfModule>
