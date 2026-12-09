@@ -12,7 +12,7 @@ const totp = (sec, dt = 0) => { const c = Buffer.alloc(8); c.writeBigUInt64BE(Bi
 // a code the server has not seen yet for this account (each code works once): waits for the next 30 s step if needed
 const freshCode = async (sec, email = 'admin@nazorat.test') => {
   const step = +sql(`SELECT totp_step FROM fn_users WHERE email = '${email}'`).trim();
-  for (;;) { const now = Math.floor(Date.now() / 30000); if (step < now + 1) { const target = Math.max(step + 1, now); return totp(sec, (target - now) * 30000 + (target > now ? 1000 : 0)); } await new Promise((r) => setTimeout(r, 2000)); }
+  for (;;) { const now = Math.floor(Date.now() / 30000); if (step < now + 1) { const target = Math.max(step + 1, now); return totp(sec, target * 30000 + 1000 - Date.now()); } await new Promise((r) => setTimeout(r, 2000)); }
 };
 const sql = (q) => execFileSync(MYSQL, ['-ufn', '-pfnpass', '-h127.0.0.1', '-P3307', '-N', '-B', 'fn_test', '-e', q], { encoding: 'utf8' });
 
@@ -125,7 +125,7 @@ const sql = (q) => execFileSync(MYSQL, ['-ufn', '-pfnpass', '-h127.0.0.1', '-P33
     const st = (part, doc, base) => p.evaluate((a) => fetch('/api/state', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-FN': '1' }, body: JSON.stringify(a) }).then((r) => r.status), { part, doc, base });
     ok(await st('holidays', '{}', ver) === 403, 'accountant cannot change the holiday calendar');
     // records: one row each, checked against the person's organisation (R10-S1)
-    const postRows = (body) => p.evaluate((a) => fetch('/api/rows', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-FN': '1' }, body: JSON.stringify(a) }).then(async (r) => ({ s: r.status, j: await r.json().catch(() => null) })), body);
+    const postRows = (body) => p.evaluate(([a, ds]) => fetch('/api/rows', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-FN': '1' }, body: JSON.stringify({ dataset: ds, ...a }) }).then(async (r) => ({ s: r.status, j: await r.json().catch(() => null) })), [body, sql("SELECT v FROM fn_meta WHERE k = 'dataset'").trim()]);
     const mem = (id, soc, extra = {}) => ({ tbl: 'members', id, doc: JSON.stringify({ id, society: soc, region: soc.split('-')[0], group: soc + '-G1', name: 'Test', doc: 'QA-' + id, joined: '2026-12-01T00:00:00.000Z', paid: 0, due: 1, status: 'active', ...extra }) });
     let r1 = await postRows({ rows: [{ ...mem('M-qa1', 'R10-S1'), base: 0 }], events: [{ kind: 'member', text: 'Test', obj: 'M-qa1', basis: '—' }] });
     ok(r1.s === 200 && r1.j.vers['members:M-qa1'] === 1, 'accountant saves a member of own society');
@@ -152,6 +152,22 @@ const sql = (q) => execFileSync(MYSQL, ['-ufn', '-pfnpass', '-h127.0.0.1', '-P33
     // a closed month is frozen on the server too
     sql(`INSERT INTO fn_rows (tbl, id, org, ver, doc, updated_at) VALUES ('closings', 'C-qa', 'R10-S1', 1, '{"id":"C-qa","society":"R10-S1","year":2026,"month":0}', NOW())`);
     ok((await postRows({ rows: [{ tbl: 'bank', id: 'TXNQA1', base: 0, doc: JSON.stringify({ id: 'TXNQA1', date: '2026-01-14T19:00:00.000Z', month: 0, amount: 1000, payer: 'X', society: 'R10-S1', region: 'R10', status: 'matched', kind: 'memberDues' }) }], events: [] })).s === 403, 'receipt in a closed month refused');
+    // a split must match the statute to the tiyin; a transfer made from it carries exactly its part
+    const al = (rows, id = 'AL-qa1') => ({ tbl: 'allocations', id, base: 0, doc: JSON.stringify({ id, society: 'R10-S1', region: 'R10', month: 4, amount: 100.25, rule: 'R-5.9', effective: '2026-05-10', rows }) });
+    const good = [{ to: 'region', pct: 20, sum: 20 }, { to: 'center', pct: 10, sum: 10 }, { to: 'society', pct: 60, sum: 60 }, { to: 'groups', pct: 10, sum: 10.25 }];
+    ok((await postRows({ rows: [al([{ ...good[0], sum: 25 }, good[1], { ...good[2], sum: 55 }, good[3]])], events: [] })).s === 403, 'split with a wrong regional share refused');
+    const obA = (amount) => ({ tbl: 'obligations', id: 'AL-qa1-region', base: 0, doc: JSON.stringify({ id: 'AL-qa1-region', allocationId: 'AL-qa1', from: 'R10-S1', to: 'R10', kind: 'society', rule: 'R-5.9', month: 4, amount, paid: 0, status: 'pending', dueDate: '2026-06-06T00:00:00.000Z' }) });
+    ok((await postRows({ rows: [al(good), obA(21)], events: [] })).s === 403, 'transfer amount different from its split part refused');
+    ok((await postRows({ rows: [al(good), obA(20)], events: [] })).s === 200, 'correct split and transfer saved together');
+    // a page opened before the switch to real work saves nothing
+    ok((await p.evaluate(() => fetch('/api/rows', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-FN': '1' }, body: JSON.stringify({ dataset: 'demo', rows: [], events: [] }) }).then((r) => r.status))) === 409, 'save from a page of the earlier dataset refused');
+    // a membership card number is unique
+    ok((await postRows({ rows: [{ ...mem('M-qa21', 'R10-S1', { cardNo: 'SAM-777001' }), base: 0 }], events: [] })).s === 200
+      && (await postRows({ rows: [{ ...mem('M-qa22', 'R10-S1', { cardNo: 'SAM-777001' }), base: 0 }], events: [] })).s === 403, 'card number used twice refused');
+    // an accountant enters data but never closes a month; transfer terms are fixed once issued
+    ok((await postRows({ rows: [{ tbl: 'closings', id: 'C-qa2', base: 0, doc: JSON.stringify({ id: 'C-qa2', society: 'R10-S1', year: 2026, month: 3, control: 0 }) }], events: [] })).s === 403, 'accountant cannot close a month');
+    const ordVer = +sql("SELECT ver FROM fn_rows WHERE tbl = 'obligations' AND id = 'QA2-region'").trim();
+    ok((await postRows({ rows: [{ ...ord({ orderNo: 'PT-1', createdById: myId, receipts: [{ reference: 'B-1', amount: 100, date: '2026-02-03' }], paid: 100 }), base: ordVer }], events: [] })).s === 403, 'payer still cannot confirm after the new checks');
     sql("INSERT INTO fn_rows (tbl, id, org, ver, doc, updated_at) VALUES ('members', 'M-other', 'R01-S1', 1, '{\"id\":\"M-other\"}', NOW())");
     const mine = await p.evaluate(() => fetch('/api/state').then((r) => r.json()));
     ok(mine.rows.members.some((m) => m.id === 'M-qa1') && !mine.rows.members.some((m) => m.id === 'M-other'), 'records of another society never reach the accountant');
@@ -169,7 +185,7 @@ const sql = (q) => execFileSync(MYSQL, ['-ufn', '-pfnpass', '-h127.0.0.1', '-P33
     await logoutWait(); await p.reload(); await p.waitForTimeout(700);
     ok(await p.locator('[name=email]').isVisible(), 'after sign-out a reload shows sign-in');
     // the same 2FA code cannot be used twice
-    const used = totp(usec); await creds('acc@nazorat.test', 'Rahimova-Own-Pass-1'); await p.waitForSelector('[name=code]');
+    const lastStep = +sql("SELECT totp_step FROM fn_users WHERE email = 'acc@nazorat.test'").trim(); const used = totp(usec, (lastStep - Math.floor(Date.now() / 30000)) * 30000); await creds('acc@nazorat.test', 'Rahimova-Own-Pass-1'); await p.waitForSelector('[name=code]');
     await p.fill('[name=code]', used); await submit(); ok((await err()).includes('Код'), 'a 2FA code already used is refused');
     await p.click('[data-auth=cancel]'); await p.waitForSelector('[name=email]');
     // lockout after 5 wrong passwords, even with the right one afterwards
@@ -219,6 +235,13 @@ const sql = (q) => execFileSync(MYSQL, ['-ufn', '-pfnpass', '-h127.0.0.1', '-P33
     ok((await sess('acc@nazorat.test', tmp2)).status === 429, 'locked account: even the right password waits 15 min');
     ok(errs.length === 0, 'no page errors ' + errs.join('; '));
     ok(!phpErr, 'no PHP warnings ' + phpErr.slice(0, 300));
+    // upgrade from the single-document store (schema 3): its records become rows, its journal becomes events
+    sql(`DELETE FROM fn_rows WHERE tbl = 'members' AND id = 'M-old1'`);
+    sql(`REPLACE INTO fn_state (part, doc, updated_at) VALUES ('records', '{"members":[{"id":"M-old1","society":"R10-S1","region":"R10","group":"R10-S1-G1","name":"Old","doc":"OLD-1","joined":"2026-03-01T00:00:00.000Z","paid":0,"due":1,"status":"active"}],"events":[{"at":"2026-03-01T10:00:00.000Z","user":"X (acc)","kind":"member","text":"Old entry","obj":"M-old1","basis":"-"}]}', NOW())`);
+    sql(`UPDATE fn_meta SET v = '3' WHERE k = 'schema'`);
+    await p.evaluate(() => fetch('/api/health'));
+    ok(sql("SELECT org FROM fn_rows WHERE tbl = 'members' AND id = 'M-old1'").trim() === 'R10-S1' && sql("SELECT COUNT(*) FROM fn_events WHERE text = 'Old entry'").trim() === '1'
+      && sql("SELECT v FROM fn_meta WHERE k = 'schema'").trim() === '5', 'records of the earlier storage are carried over on upgrade');
   } finally { await b.close(); srv.kill(); fs.rmSync(dir, { recursive: true, force: true }); }
   console.log(fails.length ? `\n${fails.length} FAILED` : '\nall passed'); process.exit(fails.length ? 1 : 0);
 })();

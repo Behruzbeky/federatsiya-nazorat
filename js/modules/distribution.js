@@ -2,7 +2,7 @@ import { isClosed, districtSplit, voidAllocation, allocations as saved, allocati
 import { t, mon, monFull } from '../i18n.js';
 import { esc, num, icon, card, table, donut, short, date, toast, segmented } from '../ui.js';
 import { S, can, log, bank, resetCache, societies, orgName, scopeType, scopeId } from '../store.js';
-import { nthWorkday, distribute, RULES, AGG, MONTHS, TODAY, refreshDeadline } from '../data.js';
+import { nthWorkday, distribute, RULES, AGG, MONTHS, TODAY, YEAR, refreshDeadline } from '../data.js';
 import { F, wire, opt } from './_common.js';
 
 const HISTORY_MAX = 50; // newest first; the full list is in the transfers CSV export
@@ -83,7 +83,7 @@ export function mount(el, rerender) {
     if (!split.length) return;
     if (current && !voidAllocation(current, basis.value.trim())) { toast(t('resplitPaid'), 'bad'); return; }
     addAllocation({ id: allocationId, basis:basis.value.trim(), effective:dateField.value, ref: receipt.id, society:receipt.society, month:receipt.month, amount:receipt.amount, rule:f.rule, rows:split, at:new Date(), user:S.role.user });
-    const dueDate = nthWorkday(receipt.month, 5);
+    const dueDate = nthWorkday(receipt.month, 5, receipt.date instanceof Date ? receipt.date.getFullYear() : YEAR);
     for (const part of split.filter(p => ['region','center'].includes(p.to) && p.sum > 0)) {
       addObligation(refreshDeadline({allocationId,id:allocationId+'-'+part.to, from:receipt.society, to:part.to === 'center' ? 'CENTER' : receipt.region,
         kind:'society', month:receipt.month, rule:f.rule, amount:part.sum, pct:part.pct, base:receipt.amount, dueDate, paid:0, orderDate:null, status:'pending'}));

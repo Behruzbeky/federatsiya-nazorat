@@ -76,14 +76,16 @@ function correction(r, rerender) {
     // money already transferred under the current split must not be demanded twice: correct the transfer first
     if(obligations.some(o=>o.paid>0)){toast(t('resplitPaid'),'bad');return;}
     // 2) apply
+    // the earlier payroll lines are summed up, not copied: they name another society's members
     const old={society:r.society,region:r.region,kind:r.kind,payroll:r.payroll||[]};
+    const oldShown={society:old.society,region:old.region,kind:old.kind,payrollLines:old.payroll.length,payrollSum:Math.round(old.payroll.reduce((n,l)=>n+l.amount,0)*100)/100};
     for(const l of old.payroll){const m=MEMBERS.find(m=>m.id===l.member);if(m)m.payrollCredit=Math.max(0,Math.round(((m.payrollCredit||0)-l.amount)*100)/100);}
     r.payroll=[];
     if(a){a.voided=true; a.voidReason=f.reason; for(const o of obligations){o.originalAmount=o.amount;o.amount=0;o.status='voided';o.overdueDays=0;}}
     if(old.kind==='memberDues' && old.society) AGG[old.society].received[r.month]-=r.amount;
     r.society=target.society;r.region=target.region;r.kind=f.kind;
     if(r.kind==='memberDues' && r.society) AGG[r.society].received[r.month]+=r.amount;
-    (r.corrections ||= []).push({at:new Date(),user:S.role.user,reason:f.reason,old,society:r.society,region:r.region,kind:r.kind});
+    (r.corrections ||= []).push({at:new Date(),user:S.role.user,reason:f.reason,old:oldShown,society:r.society,region:r.region,kind:r.kind});
     log('confirm',t('correct')+' · '+t(old.kind)+' → '+t(r.kind),r.id,(old.society||old.region)+' → '+(r.society||r.region)+' · '+f.reason);
     const split=autoAllocate(r,S.role.user);
     if(split) log('rule',`Ajratma avtomatik hisoblandi (${split.rule})`,r.id,split.basis);

@@ -84,8 +84,9 @@ const HOLIDAYS = new Set(HOLIDAY_INFO.keys());
 export const iso = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 export const isWorkday = (d) => d.getDay() !== 0 && d.getDay() !== 6 && !HOLIDAYS.has(iso(d));
 /** n-th working day of the month after `m` (0-based month of YEAR) */
-export function nthWorkday(m, n) {
-  const d = new Date(YEAR, m + 1, 1);
+/** The n-th working day after month m of `year` (the deadline of that month's transfers). */
+export function nthWorkday(m, n, year = YEAR) {
+  const d = new Date(year, m + 1, 1);
   let c = 0;
   while (true) { if (isWorkday(d)) { c++; if (c === n) return new Date(d); } d.setDate(d.getDate() + 1); }
 }
@@ -133,7 +134,8 @@ export const TARIFFS = [
   { id: 'T-24', from: '2024-01-01', to: '2025-12-31', monthly: 10000, entry: 20000, decision: 'Kengash qarori №3/23' },
   { id: 'T-26', from: '2026-01-01', to: null, monthly: 1360000 * 0.008, entry: 0, decision: '0,8%' },
 ];
-const TARIFF = TARIFFS[1];
+// the tariff in force in the financial year shown (2025 and before: 10 000 a month + 20 000 entry)
+export const TARIFF = TARIFFS.find((x) => x.from.slice(0, 4) <= String(YEAR) && (!x.to || x.to.slice(0, 4) >= String(YEAR))) || TARIFFS.at(-1);
 export const BENEFITS = { pensioner: 0.5, disabled: 1, student: 0.5 };
 
 /* ---------- Organisation tree ---------- */
@@ -241,11 +243,19 @@ for (const g of GROUPS) {
   const m = MEMBERS.find((x) => x.group === g.id && x.status === 'active');
   g.head = m ? m.name.split(' ').slice(0, 2).join(' ') : '—';
 }
-export const memberRate = (m) => TARIFF.monthly * (1 - (BENEFITS[m.benefit] || 0));
+const tariffOf = (y) => TARIFFS.find((x) => x.from.slice(0, 4) <= String(y) && (!x.to || x.to.slice(0, 4) >= String(y))) || TARIFFS.at(-1);
+export const memberRate = (m, y = YEAR) => (y === YEAR ? TARIFF : tariffOf(y)).monthly * (1 - (BENEFITS[m.benefit] || 0));
 /** A member entered in the system (startYear/startMonth = month of entry) owes every month from entry to the last open
  *  month of the financial year shown. Entered in January while December is being closed: the charges belong to the new
  *  year, which this year's figures do not show. */
 export function accrue(m) {
+  // a new financial year: what the member still owed (or had paid ahead) at the end of the earlier one is carried over once,
+  // at that year's rate, and the months of the new year start from zero
+  if (m.yearOf !== undefined && m.yearOf < YEAR && m.startYear <= m.yearOf) {
+    const left = Math.round((((m.due || 0) - (m.paid || 0)) * memberRate(m, m.yearOf) - (m.payrollCredit || 0)) * 100) / 100;
+    m.carry = Math.round(((m.carry || 0) + left) * 100) / 100; m.paid = 0; m.payrollCredit = 0;
+  }
+  m.yearOf = YEAR;
   if (m.startYear > YEAR) { m.startM = MONTHS; if (m.status === 'active') m.due = 0; return m; }
   m.startM = m.startYear < YEAR ? 0 : Math.min(m.startMonth, MONTHS);
   if (m.status === 'active') m.due = Math.max(0, MONTHS - m.startM);
@@ -253,9 +263,11 @@ export function accrue(m) {
 }
 /** The months a member entered today is charged for (none when the entry belongs to the next financial year). */
 export const entryMonth = () => (TODAY.getFullYear() > YEAR ? null : TODAY.getMonth());
-export const memberDebt = (m) => Math.max(0,(m.due - m.paid) * memberRate(m) - (m.payrollCredit || 0));
+// carry: the balance brought from earlier years (owed > 0, paid ahead < 0)
+const balance = (m) => (m.due - m.paid) * memberRate(m) - (m.payrollCredit || 0) + (m.carry || 0);
+export const memberDebt = (m) => Math.max(0, balance(m));
 /** Paid through payroll beyond what is owed: kept as an advance for the coming months, never dropped. */
-export const memberAdvance = (m) => Math.max(0, Math.round(((m.payrollCredit || 0) - (m.due - m.paid) * memberRate(m)) * 100) / 100);
+export const memberAdvance = (m) => Math.max(0, Math.round(-balance(m) * 100) / 100);
 
 /* ---------- Monthly aggregates per society ---------- */
 // agg[societyId] = { charged:[10], received:[10], entry:[10] }

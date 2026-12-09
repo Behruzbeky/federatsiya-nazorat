@@ -1,6 +1,6 @@
-import { saveLocal } from './local-records.js';
+import { saveLocal, setMayEnter } from './local-records.js';
 // Session state, role-based scope and derived metrics.
-import { REGIONS, SOCIETIES, GROUPS, MEMBERS, AGG, OBLIGATIONS, BANK, REGISTERS, EXPENSES, AUDIT, MONTHS, YEAR, TODAY, byId, workdaysBetween, isProblem } from './data.js';
+import { REGIONS, SOCIETIES, GROUPS, MEMBERS, AGG, OBLIGATIONS, BANK, REGISTERS, EXPENSES, AUDIT, MONTHS, YEAR, TODAY, byId, workdaysBetween, isProblem, memberRate } from './data.js';
 import { getLang } from './i18n.js';
 import { AUTH } from './config.js';
 
@@ -25,6 +25,7 @@ export const scopeId = () => (S.role ? S.role.scope[1] : null);
 export const canReopen = () => can('approve') && ['republic', 'region'].includes(scopeType());
 // Tasks are closed by people who act on them: data entry or approval roles, not support group heads.
 export const canCloseTask = () => can('edit') || can('approve');
+setMayEnter(() => can('edit'));
 
 export function inScope(o) {
   const [type, id] = S.role ? S.role.scope : ['republic'];
@@ -53,12 +54,12 @@ export const obligations = () => cached('o', () => OBLIGATIONS.filter((o) => {
   const t = scopeType(); const id = scopeId();
   if (t === 'republic') return true;
   if (t === 'region') return o.from === id || (o.kind === 'society' && byId[o.from].region === id);
-  const soc = t === 'group' ? byId[id].society : id;
-  return o.from === soc;
+  if (t === 'group') return false; // transfers are the society's, not a group's
+  return o.from === id;
 }));
 /** Who owns a receipt that is not assigned yet: the role AND its organisation. */
 export const importOwner = () => `${S.role.id}:${S.role.scope[1] || 'republic'}`;
-export const bank = () => cached('b', () => BANK.filter((b) => { const t = scopeType(); return (!b.society && b.importedBy === importOwner()) || t === 'republic' || (t === 'region' ? b.region === scopeId() : b.society === (t === 'group' ? byId[scopeId()].society : scopeId())); }));
+export const bank = () => cached('b', () => BANK.filter((b) => { const t = scopeType(); if (t === 'group') return false; return (!b.society && b.importedBy === importOwner()) || t === 'republic' || (t === 'region' ? b.region === scopeId() : b.society === (t === 'group' ? byId[scopeId()].society : scopeId())); }));
 export const groups = () => cached('g', () => GROUPS.filter((g) => inScope({ region: g.region, society: g.society, group: g.id, id: g.id })));
 export const expenses = () => cached('e', () => EXPENSES.filter((e) => inScope({ region: e.region, society: e.society, group: e.group })));
 export const registers = () => cached('r', () => REGISTERS.filter((r) => { const t = scopeType(); return t === 'republic' || (t === 'region' ? r.region === scopeId() : r.org === (t === 'group' ? byId[scopeId()].society : scopeId())); }));
@@ -87,15 +88,26 @@ export function societyDebt(id, k = MONTHS - 1) {
   for (let i = 0; i <= k; i++) { ch += a.charged[i]; rc += a.received[i]; }
   return Math.max(0, ch - rc);
 }
-const groupShare = () => scopeType() === 'group'
-  ? members().length / Math.max(1, MEMBERS.filter((m) => m.society === byId[scopeId()].society).length) : 1;
-export const totalDebt = (k = MONTHS - 1) => societies().reduce((s, x) => s + societyDebt(x.id, k), 0) * groupShare();
+/** A support group's own figures, from its members: what each was charged and paid, month by month. */
+function memberSeries(ms) {
+  const ch = Array(MONTHS).fill(0), rc = Array(MONTHS).fill(0);
+  for (const m of ms) {
+    const rate = memberRate(m);
+    for (let k = 0; k < m.due; k++) if (m.startM + k < MONTHS) ch[m.startM + k] += rate;
+    for (let k = 0; k < m.paid; k++) { const mm = m.startM + Math.floor(((k + (m.ph ?? 0.5)) * m.due) / m.paid); if (mm < MONTHS) rc[mm] += rate; }
+    if (m.payrollCredit) rc[MONTHS - 1] += m.payrollCredit;
+  }
+  return { charged: ch, received: rc };
+}
+export const totalDebt = (k = MONTHS - 1) => (scopeType() === 'group'
+  ? (() => { const g = memberSeries(members()); let d = 0; for (let i = 0; i <= k; i++) d += g.charged[i] - g.received[i]; return Math.max(0, d); })()
+  : societies().reduce((s, x) => s + societyDebt(x.id, k), 0));
 
 export function series() {
   return cached('series', () => {
+    if (scopeType() === 'group') return memberSeries(members());
     const ch = Array(MONTHS).fill(0), rc = Array(MONTHS).fill(0);
     for (const s of societies()) { const a = AGG[s.id]; for (let i = 0; i < MONTHS; i++) { ch[i] += a.charged[i]; rc[i] += a.received[i]; } }
-    if (scopeType() === 'group') { const share = groupShare(); for (let i = 0; i < MONTHS; i++) { ch[i] *= share; rc[i] *= share; } }
     return { charged: ch, received: rc };
   });
 }

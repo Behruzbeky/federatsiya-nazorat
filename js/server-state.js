@@ -23,7 +23,7 @@ const tell = (detail) => document.dispatchEvent(new CustomEvent('fn-storage', { 
 const send = (url, body) => fetch(url, { method: 'POST', credentials: 'same-origin', cache: 'no-store', headers: { 'Content-Type': 'application/json', 'X-FN': '1' }, body: JSON.stringify(body) });
 /** Common handling of a save answer; returns the parsed body, or null after reporting the problem. */
 async function answer(r) {
-  if (r.status === 409) { blocked = true; tell('conflict'); return null; }
+  if (r.status === 409) { blocked = true; tell('conflict'); return null; } // also 'dataset_changed': the page reloads with the current data
   if (r.status === 401) { tell('server'); document.dispatchEvent(new CustomEvent('fn-auth-lost')); return null; }
   if (r.status === 403 || r.status === 422) { blocked = true; tell('rejected'); return null; } // the server refused: show its truth
   if (!r.ok) { tell('server'); return null; }
@@ -39,15 +39,14 @@ export function saveServer(part, doc, note = '') {
     hver = d.version; return true;
   });
 }
-/** Save changed records ({ tbl, id, doc }) and the journal entries of the action. Large imports go in parts. */
+/** Save changed records ({ tbl, id, doc }) and the journal entries of the action, all in one request:
+ *  the server keeps all of it or none (a receipt never without its split). */
 export function saveRows(rows, events, note = '') {
   return enqueue(async () => {
-    for (let i = 0; i === 0 || i < rows.length; i += 500) {
-      const part = rows.slice(i, i + 500).map((r) => ({ ...r, base: rowVer.get(`${r.tbl}:${r.id}`) ?? 0 }));
-      const d = await answer(await send('/api/rows', { rows: part, events: i === 0 ? events : [], note: String(note).slice(0, 250) }));
-      if (!d) return false;
-      for (const [k, v] of Object.entries(d.vers || {})) rowVer.set(k, v);
-    }
+    const part = rows.map((r) => ({ ...r, base: rowVer.get(`${r.tbl}:${r.id}`) ?? 0 }));
+    const d = await answer(await send('/api/rows', { dataset: STATE.dataset, rows: part, events, note: String(note).slice(0, 250) }));
+    if (!d) return false;
+    for (const [k, v] of Object.entries(d.vers || {})) rowVer.set(k, v);
     return true;
   });
 }

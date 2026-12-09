@@ -1,6 +1,9 @@
 import { t, mon, monFull } from '../i18n.js';
 import { table, pill, esc, icon, date, downloadCSV, pct, toast } from '../ui.js';
-import { registers, members, metrics, reconciliationRows, obligations, societies, groups, S, orgName, regionName, societyDebt } from '../store.js';
+import { registers, members, metrics, reconciliationRows, obligations, societies, groups, S, orgName, regionName, societyDebt, series, totalDebt } from '../store.js';
+// a support group reports its own members' figures, never its society's totals under the group's name
+const isGroup = () => S.role && S.role.scope[0] === 'group';
+const aggOf = (id) => (isGroup() ? series() : AGG[id]);
 import { AGG, MONTHS, memberDebt, byId, TODAY, YEAR, isProblem } from '../data.js';
 import { downloadXLSX, printReport } from '../export.js';
 import { F, wire, opt } from './_common.js';
@@ -18,9 +21,9 @@ function councilSheets() {
   const fed = (o) => o.to === 'CENTER';
   const ms = members();
   const socRow = (s) => {
-    const a = AGG[s.id]; const ch = sumOf(a.charged, (x) => x); const rc = sumOf(a.received, (x) => x);
+    const a = aggOf(s.id); const ch = sumOf(a.charged, (x) => x); const rc = sumOf(a.received, (x) => x);
     const o = obs.filter((x) => x.from === s.id); const toReg = o.filter((x) => !fed(x)); const toFed = o.filter(fed);
-    return { s, n: ms.filter((m) => m.society === s.id && m.status === 'active').length, ch, rc, debt: societyDebt(s.id),
+    return { s, n: ms.filter((m) => m.society === s.id && m.status === 'active').length, ch, rc, debt: isGroup() ? totalDebt() : societyDebt(s.id),
       reg: sumOf(toReg, (x) => x.amount), regPaid: sumOf(toReg, (x) => x.paid), fed: sumOf(toFed, (x) => x.amount), fedPaid: sumOf(toFed, (x) => x.paid),
       late: o.filter(isProblem).length };
   };
@@ -60,7 +63,7 @@ function reportSheets(k) {
   if (k === 'rep_kpi') return [{ name: t(k), header: [t('h_indicator'), t('h_value')], rows: [[t('k_collect'), pct(m.collect)], [t('k_timely'), pct(m.timely)], [t('k_debt'), Math.round(m.debt)], [t('k_discrep'), reconciliationRows().reduce((sum, row) => sum + Math.abs(row.difference), 0)], [t('k_registers'), pct(m.registers)], [t('k_docs'), pct(m.docs)]] }];
   if (k === 'rep_groups') return [{ name: t(k), header: [t('group'), t('head')], rows: groups().map((g) => [orgName(g.id), g.head]) }];
   return [{ name: t(k), header: [t('society'), t('region'), ...Array.from({ length: MONTHS }, (_, i) => mon(i)), t('total')],
-    rows: societies().map((s) => [s.name, regionName(s.region), ...AGG[s.id].received.map(r2), r2(AGG[s.id].received.reduce((a, b) => a + b, 0))]) }];
+    rows: societies().map((s) => [isGroup() ? orgName(S.role.scope[1]) : s.name, regionName(s.region), ...aggOf(s.id).received.map(r2), r2(aggOf(s.id).received.reduce((a, b) => a + b, 0))]) }];
 }
 const r2 = (v) => Math.round(v * 100) / 100;
 const FILES = { rep_council: 'kengash-yillik-hisobot', rep_monthly: 'oylik-hisobot', rep_recon: 'solishtirma', rep_registry: 'reyestr', rep_transfers: 'ajratmalar', rep_groups: 'guruhlar', rep_kpi: 'kpi' };

@@ -11,7 +11,8 @@ function selection(){
   const org=orgs.find(o=>o.id===f.soc)||orgs[0], month=Number(f.m);
   if(!org)return {};
   // rows on this account that were assigned to the association (region set, no society) are not this society's
-  const rows=bank().filter(r=>r.month===month && r.status!=='duplicate' && (r.society===org.id || !r.society && !r.region && r.account===org.account));
+  // the financial year shown: a receipt of the same month a year earlier is not this month's
+  const rows=bank().filter(r=>r.month===month && (!(r.date instanceof Date) || r.date.getFullYear()===YEAR) && r.status!=='duplicate' && (r.society===org.id || !r.society && !r.region && r.account===org.account));
   const sum=rs=>rs.reduce((s,r)=>s+r.amount,0);
   const dues=sum(rows.filter(r=>r.status==='matched' && (!r.kind || r.kind==='memberDues')));
   const unclear=rows.filter(r=>r.status==='unclear');

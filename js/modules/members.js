@@ -4,7 +4,7 @@ import { readTable, cellDate } from '../table-read.js';
 import { t, mon } from '../i18n.js';
 import { table, pill, esc, money, date, num, short, icon, drawer, closeDrawer, toast, kpi, pct } from '../ui.js';
 import { members, S, orgName, regionName, scopeType, groups, societies, log, resetCache, can } from '../store.js';
-import { nextCardNumber, AGG, MEMBERS, TODAY, REGIONS, memberDebt, memberAdvance, memberRate, TARIFFS, byId, MONTHS, YEAR, CODES, accrue, entryMonth } from '../data.js';
+import { nextCardNumber, AGG, MEMBERS, TODAY, REGIONS, memberDebt, memberAdvance, memberRate, TARIFFS, TARIFF, byId, MONTHS, YEAR, CODES, accrue, entryMonth } from '../data.js';
 import { F, wire, opt, drillBar } from './_common.js';
 import { downloadXLSX, printReport } from '../export.js';
 
@@ -35,7 +35,7 @@ export function render() {
     { label: t('joined'), render: (m) => `${date(m.joined)}<br><small>${t('order')} ${esc(m.order)}</small>` },
     { label: t('status'), render: (m) => pill(ST[m.status]) },
     { label: t('benefit'), render: (m) => (m.benefit ? `<span class="pill info">${esc(t(m.benefit))}</span>` : '<span class="muted">—</span>') },
-    { label: t('paid'), cls: 'r', render: (m) => `${m.paid}/${m.due} <small>${t('months')}</small>` },
+    { label: t('paid'), cls: 'r', render: (m) => `${num(paidMonths(m))}/${num(m.due)} <small>${t('months')}</small>` },
     { label: t('debtM'), cls: 'r', render: (m) => { const d = memberDebt(m), adv = memberAdvance(m); return d > 0 ? `<b style="color:#ff7b83">${num(d)}</b>` : adv > 0 ? `<b style="color:var(--ok)" title="${esc(t('advance'))}">+${num(adv)}</b><br><small>${t('advance')}</small>` : '<span class="muted">0</span>'; } },
   ];
   return `<div class="page-h"><div><h1>${t('members')}</h1></div>
@@ -55,10 +55,14 @@ export function render() {
     </div>${table(filtered, cols, { page: S.pages.members || 0, id: 'members' })}</section>`;
 }
 
+/** Months covered: paid months plus whole months paid through payroll (the rest of a payroll payment is an advance). */
+const paidMonths = (m) => Math.min(m.due, m.paid + Math.floor(((m.payrollCredit || 0) + 1e-6) / (memberRate(m) || Infinity)));
 function open(m, rerender) {
-  const T = TARIFFS[1];
+  const T = TARIFF;
   const months = Array.from({ length: m.due }, (_, k) => m.startM + k);
   const paidSet = new Set(Array.from({ length: m.paid }, (_, k) => m.startM + Math.floor(((k + m.ph) * m.due) / m.paid)));
+  // payroll payments settle the earliest unpaid months
+  for (let extra = paidMonths(m) - m.paid, k = 0; extra > 0 && k < months.length; k++) if (!paidSet.has(months[k])) { paidSet.add(months[k]); extra--; }
   drawer(m.name, `<div class="chips" style="margin-bottom:10px">${pill({ active: 'active', suspended: 'suspended', transferred: 'transferred', left: 'leftM' }[m.status])}${m.benefit ? `<span class="pill info">${esc(t(m.benefit))}</span>` : ''}</div>
     <dl class="kv"><dt>${t('cardNo')}</dt><dd class="mono">${esc(m.cardNo)}</dd><dt>${t('doc')}</dt><dd>${esc(m.doc)}</dd><dt>${t('joined')}</dt><dd>${date(m.joined)} · ${t('order')} ${esc(m.order)}</dd>
       <dt>${t('region')}</dt><dd>${esc(regionName(m.region))}</dd><dt>${t('society')}</dt><dd>${esc(byId[m.society].name)}</dd><dt>${t('group')}</dt><dd>${esc(orgName(m.group))}</dd>
@@ -94,7 +98,7 @@ export function mount(el, rerender) {
   el.addEventListener('click', (e) => { const tr = e.target.closest('#members tr[data-row]'); if (tr) open(filtered[+tr.dataset.row], rerender); });
   el.querySelector('#mExport').addEventListener('click', () => downloadXLSX('azolar-reyestri', [{ name: t('members'),
     header: [t('cardNo'), t('name'), t('h_doc'), t('region'), t('society'), t('group'), t('joined'), t('status'), t('benefit'), t('h_paidM'), t('h_debt'), t('advance')],
-    rows: filtered.map((m) => [m.cardNo, m.name, m.doc, regionName(m.region), byId[m.society].name, byId[m.group].n, date(m.joined), t(ST[m.status]), m.benefit ? t(m.benefit) : '', `${m.paid}/${m.due}`, memberDebt(m), memberAdvance(m)]) }]));
+    rows: filtered.map((m) => [m.cardNo, m.name, m.doc, regionName(m.region), byId[m.society].name, byId[m.group].n, date(m.joined), t(ST[m.status]), m.benefit ? t(m.benefit) : '', `${paidMonths(m)}/${m.due}`, memberDebt(m), memberAdvance(m)]) }]));
   const add = el.querySelector('#mAdd');
   if (add) add.onclick = () => {
     const choices = groups();

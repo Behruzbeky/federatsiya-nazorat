@@ -9,7 +9,7 @@
 // Every state-changing request needs the X-FN header (a cross-site page cannot send it without CORS, which we never allow).
 declare(strict_types=1);
 
-const FN_SCHEMA = 4;
+const FN_SCHEMA = 5;
 const IDLE = 1800;            // 30 min without requests ends the session
 const ABSOLUTE = 43200;       // 12 h at most
 const PW_STAGE = 600;         // 10 min to finish 2FA after the password
@@ -71,7 +71,35 @@ function migrate(PDO $pdo): void {
   $pdo->exec("CREATE TABLE IF NOT EXISTS fn_events (id BIGINT AUTO_INCREMENT PRIMARY KEY, at DATETIME NOT NULL, user_id INT NULL, label VARCHAR(200) NOT NULL,
     scope VARCHAR(40) NOT NULL, kind VARCHAR(20) NOT NULL, text VARCHAR(500) NOT NULL, obj VARCHAR(100) NOT NULL, basis VARCHAR(500) NOT NULL, INDEX (scope)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
   $pdo->exec("INSERT IGNORE INTO fn_meta (k, v) VALUES ('dataset', 'demo')");
+  // ids are compared byte for byte, as the app does (ABC1 and abc1 are two receipts)
+  $pdo->exec("ALTER TABLE fn_rows MODIFY id VARCHAR(100) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL");
+  if ($v > 0 && $v < 4) migrate_records($pdo);
   $pdo->exec("INSERT INTO fn_meta (k, v) VALUES ('schema', '" . FN_SCHEMA . "') ON DUPLICATE KEY UPDATE v = VALUES(v)");
+}
+/** Up to schema 3 all records lived in one JSON document (fn_state 'records'); it is kept, and copied here row by row. */
+function migrate_records(PDO $pdo): void {
+  $doc = $pdo->query("SELECT doc FROM fn_state WHERE part = 'records'")->fetchColumn();
+  $st = $doc === false ? null : json_decode((string)$doc, true);
+  if (!is_array($st)) return;
+  $ins = $pdo->prepare('INSERT IGNORE INTO fn_rows (tbl, id, org, org2, grp, owner, ver, doc, updated_at) VALUES (?,?,?,?,?,?,1,?,?)');
+  foreach (array_keys(TABLES) as $tbl) {
+    $rows = $tbl === 'agg' ? array_map(fn($id, $a) => ['id' => $id] + (is_array($a) ? $a : []), array_keys((array)($st['agg'] ?? [])), array_values((array)($st['agg'] ?? []))) : ($st[$tbl] ?? []);
+    if (!is_array($rows)) continue;
+    foreach ($rows as $r) {
+      if (!is_array($r) || !is_string($r['id'] ?? null)) continue;
+      $id = $tbl === 'bank' && !empty($r['dupOf']) ? $r['id'] . ':duplicate' : $r['id'];
+      if ($tbl === 'agg') { $id = $r['id']; $r = ['year' => 2026, 'charged' => $r['charged'] ?? [], 'received' => $r['received'] ?? []]; }
+      $m = row_meta($tbl, $id, $r);
+      $ins->execute([$tbl, substr($id, 0, 100), $m['org'], $m['org2'], $m['grp'], $m['owner'], json_encode($r, JSON_UNESCAPED_UNICODE), now()]);
+    }
+  }
+  $ev = $pdo->prepare('INSERT INTO fn_events (at, user_id, label, scope, kind, text, obj, basis) VALUES (?,?,?,?,?,?,?,?)');
+  foreach (array_reverse((array)($st['events'] ?? [])) as $e) {
+    if (!is_array($e) || !is_string($e['kind'] ?? null)) continue;
+    $t = strtotime((string)($e['at'] ?? '')) ?: time();
+    $ev->execute([gmdate('Y-m-d H:i:s', $t), null, mb_substr((string)($e['user'] ?? ''), 0, 200), event_scope((string)($e['obj'] ?? ''), ''), mb_substr($e['kind'], 0, 20),
+      mb_substr((string)($e['text'] ?? ''), 0, 500), mb_substr((string)($e['obj'] ?? ''), 0, 100), mb_substr((string)($e['basis'] ?? ''), 0, 500)]);
+  }
 }
 
 /** Run $fn in one transaction: the change and its audit entry are saved together or not at all.
@@ -218,6 +246,30 @@ function period_closed(string $tbl, array $m, array $d): bool {
   }
   return false;
 }
+/** The organisation named in an object id (R10-S1-…), if any; else $fallback. */
+function event_scope(string $obj, string $fallback): string {
+  return preg_match('/(?<![A-Za-z0-9])(R\d{1,3}(?:-S\d{1,3}(?:-G\d{1,3})?)?)(?![0-9])/', $obj, $x) ? $x[1] : $fallback;
+}
+/** The statute's splits (as js/data.js RULES): parts in order; the retained part gives up what the groups get above 10%. */
+const SPLITS = ['R-5.9' => [['region', 20], ['center', 10], ['society', 60], ['groups', 10]], 'R-5.10' => [['groups', 10], ['center', 36], ['region', 54]]];
+/** '' when a split matches its rule to the tiyin (same arithmetic as distribute() in the app), else the reason. */
+function split_error(array $d): string {
+  if (!empty($d['voided'])) return '';
+  $parts = SPLITS[$d['rule'] ?? ''] ?? null; $rows = $d['rows'] ?? null; $amount = $d['amount'] ?? null;
+  if ($parts === null || !is_array($rows) || !array_is_list($rows) || count($rows) !== count($parts) || !is_numeric($amount)) return 'split_rule';
+  $retained = $d['rule'] === 'R-5.9' ? 'society' : 'region';
+  $avail = 0; foreach ($parts as [$k, $v]) if ($k === $retained) $avail = $v + 10;
+  $gr = null; foreach ($rows as $r) if (is_array($r) && ($r['to'] ?? '') === 'groups') $gr = $r['pct'] ?? null;
+  if (!is_numeric($gr) || $gr < 10 || $gr > $avail) return 'split_groups';
+  $acc = 0.0;
+  foreach ($parts as $i => [$k, $v]) {
+    $r = $rows[$i]; $pct = $k === 'groups' ? (float)$gr : ($k === $retained ? $avail - (float)$gr : $v);
+    if (!is_array($r) || ($r['to'] ?? '') !== $k || !is_numeric($r['pct'] ?? null) || abs((float)$r['pct'] - $pct) > 1e-9) return 'split_part';
+    $sum = $i === count($parts) - 1 ? (float)$amount - $acc : floor((float)$amount * $pct / 100); $acc += $sum;
+    if (!is_numeric($r['sum'] ?? null) || abs((float)$r['sum'] - $sum) > 0.005) return 'split_sum';
+  }
+  return '';
+}
 function dataset(): string { return (string)(q("SELECT v FROM fn_meta WHERE k = 'dataset'")->fetchColumn() ?: 'demo'); }
 /** [type, id] of the signed-in person's organisation. */
 function scope_type(array $s): array {
@@ -273,12 +325,52 @@ function check_row(string $tbl, string $id, $d): string {
 /** '' when the person may store this version of the record, else the reason. $old/$prev: the stored row and its document. */
 function may_write(array $s, string $tbl, array $m, array $d, ?array $prev, ?array $old, bool $live): string {
   $role = $s['role'];
+  $edit = in_array($role, ['fin', 'acc'], true); // entering financial data (the app's 'edit' permission)
   if ($tbl === 'closings' && !in_array($role, ['head', 'fin', 'region', 'chair'], true)) return 'role';
+  if (in_array($tbl, ['members', 'bank', 'allocations', 'districtContacts', 'agg'], true) && !$edit) return 'role'; // approvers approve; they do not enter data
+  if ($tbl === 'closings' && $prev !== null) {
+    // a closing is a snapshot: only a reopening may be added, and only by the region or the central office
+    if (!in_array($role, ['head', 'fin', 'region'], true)) return 'reopen_role';
+    $a = $prev; $b = $d; unset($a['reopened'], $b['reopened']);
+    if (json_encode($a) !== json_encode($b) || !empty($prev['reopened'])) return 'closing_changed';
+  }
+  if ($tbl === 'closings' && $prev === null && $live) {
+    // the control total must match the bank lines the server holds for that society and month, with nothing unassigned
+    $y = (int)($d['year'] ?? 0); $mo = $d['month'] ?? null; $tot = 0.0;
+    foreach (q("SELECT org, doc FROM fn_rows WHERE tbl = 'bank' AND (org = ? OR org = '')", [$m['org']])->fetchAll() as $b) {
+      $x = json_decode($b['doc'], true); if (!is_array($x) || ($x['month'] ?? null) !== $mo || ($x['status'] ?? '') === 'duplicate') continue;
+      $t = strtotime((string)($x['date'] ?? '')); if ($t === false || (int)gmdate('Y', $t + 5 * 3600) !== $y) continue;
+      if ($b['org'] === '' && (($x['region'] ?? '') !== '' || ($x['account'] ?? null) !== ($d['account'] ?? false))) continue;
+      if (($x['status'] ?? '') === 'unclear') return 'closing_unclear';
+      $tot += (float)($x['amount'] ?? 0);
+    }
+    if (abs($tot - (float)($d['control'] ?? -1)) > 0.005) return 'closing_total';
+    foreach (q("SELECT doc FROM fn_rows WHERE tbl = 'closings' AND org = ?", [$m['org']])->fetchAll(PDO::FETCH_COLUMN) as $c) {
+      $c = json_decode($c, true); if (is_array($c) && ($c['month'] ?? null) === $mo && (int)($c['year'] ?? 2026) === $y && empty($c['reopened'])) return 'closing_twice';
+    }
+  }
+  if ($tbl === 'allocations' && ($e = split_error($d))) return $e;
+  if ($tbl === 'allocations' && $prev === null && is_string($d['ref'] ?? null)) {
+    // the split is of the receipt it names: same amount
+    $b = q("SELECT doc FROM fn_rows WHERE tbl = 'bank' AND id = ?", [$d['ref']])->fetchColumn();
+    if ($b !== false && abs((float)(json_decode($b, true)['amount'] ?? -1) - (float)($d['amount'] ?? 0)) > 0.005) return 'split_amount';
+  }
+  if ($tbl === 'members' && is_string($d['cardNo'] ?? null) && ($prev === null || ($prev['cardNo'] ?? null) !== $d['cardNo'])) {
+    // a membership card number is unique across the republic
+    $like = '%' . str_replace(['\\', '%', '_'], ['\\\\', '\\%', '\\_'], substr(json_encode(['cardNo' => $d['cardNo']], JSON_UNESCAPED_UNICODE), 1, -1)) . '%';
+    foreach (q("SELECT doc FROM fn_rows WHERE tbl = 'members' AND id <> ? AND doc LIKE ?", [(string)($d['id'] ?? ''), $like])->fetchAll(PDO::FETCH_COLUMN) as $o)
+      if ((json_decode($o, true)['cardNo'] ?? null) === $d['cardNo']) return 'card_taken';
+  }
   $own = fn($x) => covers($s, $x['org']) || ($x['org'] === '' && $x['owner'] !== '' && $x['owner'] === owner_of($s)) || ($tbl === 'obligations' && covers($s, $x['org2']));
   if (!$own($m) || ($old && !$own($old))) return 'scope';
   if ($tbl === 'obligations') {
     $p = $prev ?? [];
     $rc = fn($x) => json_encode(array_values(is_array($x['receipts'] ?? null) ? $x['receipts'] : []));
+    // the terms of a transfer (who pays whom, how much, for what) are set by the paying side's split; nobody else changes them
+    if ($prev !== null && !covers($s, $m['org']) || ($prev !== null && !$edit)) {
+      foreach (['from', 'to', 'kind', 'rule', 'month', 'amount', 'originalAmount', 'pct', 'base', 'allocation', 'allocationId', 'receipt', 'society', 'region'] as $k)
+        if (json_encode($d[$k] ?? null) !== json_encode($p[$k] ?? null)) return 'terms';
+    }
     // a bank confirmation is entered by the RECEIVING side (or the central office), never by the payer or by whoever issued the order
     if ($rc($d) !== $rc($p)) {
       if (!in_array($role, ['head', 'fin', 'region'], true)) return 'confirm_role';
@@ -289,14 +381,29 @@ function may_write(array $s, string $tbl, array $m, array $d, ?array $prev, ?arr
       // confirmations are history: earlier ones stay as they were, a reversal only adds its mark
       $was = is_array($p['receipts'] ?? null) ? array_values($p['receipts']) : []; $now = array_values(is_array($d['receipts'] ?? null) ? $d['receipts'] : []);
       if (count($now) < count($was)) return 'receipt_removed';
+      if (count($now) > count($was)) {
+        // a confirmation needs an issued order, a positive amount within what is still owed, and a bank reference used nowhere else
+        if (!is_string($d['orderNo'] ?? null) || $d['orderNo'] === '' || ($d['status'] ?? '') === 'voided') return 'no_order';
+        foreach (array_slice($now, count($was)) as $x) {
+          if (!is_array($x) || !is_numeric($x['amount'] ?? null) || (float)$x['amount'] <= 0 || !is_string($x['reference'] ?? null) || trim($x['reference']) === '') return 'receipt';
+          $like = '%' . str_replace(['\\', '%', '_'], ['\\\\', '\\%', '\\_'], substr(json_encode(['reference' => $x['reference']], JSON_UNESCAPED_UNICODE), 1, -1)) . '%';
+          foreach (q("SELECT id, doc FROM fn_rows WHERE tbl = 'obligations' AND doc LIKE ?", [$like])->fetchAll() as $o) {
+            $od = $o['id'] === (string)$d['id'] ? $p : json_decode($o['doc'], true);
+            foreach ((array)($od['receipts'] ?? []) as $y) if (is_array($y) && empty($y['reversed']) && ($y['reference'] ?? null) === $x['reference']) return 'reference_used';
+          }
+        }
+        if ((float)($d['paid'] ?? 0) > (float)($d['amount'] ?? 0) + 0.005) return 'overpaid';
+      }
       foreach ($was as $i => $x) {
         $y = $now[$i]; if (!is_array($x) || !is_array($y)) return 'receipt';
         if (!empty($x['reversed']) && json_encode($x) !== json_encode($y)) return 'receipt_changed';
         unset($x['reversed'], $y['reversed']); if (json_encode($x) !== json_encode($y)) return 'receipt_changed';
       }
     }
-    if (($d['orderNo'] ?? null) !== ($p['orderNo'] ?? null)) {
-      if (!covers($s, $m['org'])) return 'order_side';
+    // the sample's starting orders (OB-…, never saved) already carry their number: confirming one is not issuing it
+    $sample = $prev === null && !$live && preg_match('/^OB-/', (string)($d['id'] ?? ''));
+    if (($d['orderNo'] ?? null) !== ($p['orderNo'] ?? null) && !$sample) {
+      if (!covers($s, $m['org']) || !$edit) return 'order_side';
       if ((int)($d['createdById'] ?? -1) !== (int)$s['id']) return 'author'; // the issuer is the person signed in, nobody else
     } elseif (($d['createdById'] ?? null) !== ($p['createdById'] ?? null) && $prev !== null) return 'author';
     // the paid amount is the sum of the confirmations in force; it cannot be typed in
@@ -460,13 +567,14 @@ try {
     $role = $s['role'];
     if (!in_array($role, WRITERS, true)) fail(403, 'forbidden');
     $in = $body['rows'] ?? null; $evs = $body['events'] ?? [];
-    if (!is_array($in) || !array_is_list($in) || count($in) > 2500 || !is_array($evs) || !array_is_list($evs) || count($evs) > 200) fail(422, 'bad_request');
+    if (($body['dataset'] ?? '') !== dataset()) fail(409, 'dataset_changed'); // a page opened before the switch to real work saves nothing
+    if (!is_array($in) || !array_is_list($in) || count($in) > 20000 || !is_array($evs) || !array_is_list($evs) || count($evs) > 200) fail(422, 'bad_request');
     $note = mb_substr(trim((string)($body['note'] ?? '')), 0, 250);
     $clean = [];
     $seen = [];
     foreach ($in as $i => $r) {
       if (!is_array($r) || !is_string($r['tbl'] ?? null) || !is_string($r['id'] ?? null) || !is_int($r['base'] ?? null) || !is_string($r['doc'] ?? null)) fail(422, 'bad_request', ['row' => $i]);
-      if (!isset(TABLES[$r['tbl']]) || !preg_match('/^[A-Za-z0-9_.:~-]{1,100}$/', $r['id']) || strlen($r['doc']) > 65000) fail(422, 'bad_row', ['row' => $i]);
+      if (!isset(TABLES[$r['tbl']]) || !preg_match('/^[A-Za-z0-9_.:~-]{1,100}$/', $r['id']) || strlen($r['doc']) > ($r['tbl'] === 'bank' ? 4000000 : 65000)) fail(422, 'bad_row', ['row' => $i]);
       if (isset($seen[$r['tbl'] . ':' . $r['id']])) fail(422, 'bad_row', ['row' => $i, 'why' => 'twice']);
       $seen[$r['tbl'] . ':' . $r['id']] = true;
       $doc = json_decode($r['doc'], true);
@@ -478,7 +586,8 @@ try {
     $res = tx(function () use ($s, $clean, $evs, $note) {
       $me = lock_user((int)$s['id']);
       if (!$me['active'] || (int)$me['cred_ver'] !== (int)$s['s_ver']) return null; // switched off or reset meanwhile
-      $live = dataset() === 'live';
+      // saves run one after another: checks across records (closing totals, unique references and card numbers) see a settled ledger
+      $live = q("SELECT v FROM fn_meta WHERE k = 'dataset' FOR UPDATE")->fetchColumn() === 'live';
       $vers = []; $stale = []; $olds = [];
       $order = $clean; usort($order, fn($x, $y) => strcmp($x['tbl'] . "\0" . $x['id'], $y['tbl'] . "\0" . $y['id'])); // one lock order for everyone
       foreach ($order as $r) {
@@ -499,10 +608,16 @@ try {
           [$r['tbl'], $r['id'], $r['m']['org'], $r['m']['org2'], $r['m']['grp'], $r['m']['owner'], $v, $r['doc'], now(), $s['id']]);
         $vers[$r['tbl'] . ':' . $r['id']] = $v;
       }
+      foreach ($clean as $r) if ($r['tbl'] === 'obligations' && !$olds[$r['tbl'] . ':' . $r['id']] && is_string($r['d']['allocationId'] ?? null)) {
+        $a = q("SELECT doc FROM fn_rows WHERE tbl = 'allocations' AND id = ?", [$r['d']['allocationId']])->fetchColumn();
+        $a = $a === false ? null : json_decode($a, true); $to = ($r['d']['to'] ?? '') === 'CENTER' ? 'center' : 'region';
+        $part = null; foreach ((array)($a['rows'] ?? []) as $x) if (is_array($x) && ($x['to'] ?? '') === $to) $part = (float)($x['sum'] ?? 0);
+        if ($a !== null && ($part === null || abs($part - (float)($r['d']['amount'] ?? 0)) > 0.005)) fail(403, 'forbidden_row', ['id' => $r['id'], 'why' => 'split_part_amount']);
+      }
       // the business journal: time, person and organisation are stamped here, never taken from the browser
       $label = $s['full_name'] . ' (' . $s['role'] . ')';
       foreach ($evs as $e) q('INSERT INTO fn_events (at, user_id, label, scope, kind, text, obj, basis) VALUES (?,?,?,?,?,?,?,?)',
-        [gmdate('Y-m-d H:i:s'), $s['id'], $label, scope_id($s), $e['kind'], mb_substr((string)($e['text'] ?? ''), 0, 500), mb_substr((string)($e['obj'] ?? ''), 0, 100), mb_substr((string)($e['basis'] ?? ''), 0, 500)]);
+        [gmdate('Y-m-d H:i:s'), $s['id'], $label, ($o = event_scope((string)($e['obj'] ?? ''), '')) !== '' && covers($s, $o) ? $o : scope_id($s), $e['kind'], mb_substr((string)($e['text'] ?? ''), 0, 500), mb_substr((string)($e['obj'] ?? ''), 0, 100), mb_substr((string)($e['basis'] ?? ''), 0, 500)]);
       audit((int)$s['id'], 'data.rows', count($clean) . ' / ' . count($evs), $note !== '' ? $note : null);
       return ['vers' => $vers];
     });

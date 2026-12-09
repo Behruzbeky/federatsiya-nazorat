@@ -108,7 +108,7 @@ if (state) {
       for (let k = Math.max(m.startM, savedLen[m.society] ?? 0); k < MONTHS; k++) AGG[m.society].charged[k] += memberRate(m);
     }
     // deadlines of unpaid saved transfers follow the current calendar (a day off added by decree moves them)
-    for (const o of OBLIGATIONS) if (o.allocationId && !['done', 'doneLate', 'voided'].includes(o.status)) o.dueDate = nthWorkday(o.month, o.kind === 'region' ? 3 : 5);
+    for (const o of OBLIGATIONS) if (o.allocationId && !['done', 'doneLate', 'voided'].includes(o.status)) o.dueDate = nthWorkday(o.month, o.kind === 'region' ? 3 : 5, o.dueDate.getFullYear() - (o.month === 11 ? 1 : 0)); // in the year the transfer belongs to
     for (const o of OBLIGATIONS) refreshDeadline(o); // saved rows carry the overdue days of the day they were saved
     events.push(...(state.events || []));
     AUDIT.unshift(...events);
@@ -178,7 +178,7 @@ export function autoAllocate(r, user) {
   const a = { id, auto: true, basis: AUTO_BASIS[rule], effective: iso(r.date), ref: r.id, society: r.society, region: r.region,
     month: r.month, amount: r.amount, rule, rows, at: new Date(), user };
   addAllocation(a);
-  const dueDate = nthWorkday(r.month, direct ? 3 : 5);
+  const dueDate = nthWorkday(r.month, direct ? 3 : 5, r.date instanceof Date ? r.date.getFullYear() : YEAR);
   for (const p of rows.filter(p => p.sum > 0 && (direct ? p.to === 'center' : p.to === 'region' || p.to === 'center'))) {
     addObligation(refreshDeadline({ allocationId: id, id: id + '-' + p.to, from: direct ? r.region : r.society, to: p.to === 'center' ? 'CENTER' : r.region,
       kind: direct ? 'region' : 'society', month: r.month, rule, amount: p.sum, pct: p.pct, base: r.amount, dueDate, paid: 0,
@@ -203,15 +203,22 @@ function changed() {
 }
 let queued = null;
 const unsent = [];
+/** Whether the signed-in role enters financial data (set by store.js). An approver's save never carries records that
+ *  only changed by recalculation (members' months, sums): the server accepts those from data-entry roles only. */
+let mayEnter = () => true;
+export const setMayEnter = (f) => { mayEnter = f; };
+const ENTRY_ONLY = new Set(['members', 'bank', 'allocations', 'districtContacts', 'agg']);
 function flushQueued() {
   const notes = queued; queued = null;
   if (noSave) return;
   const out = [];
+  const entry = mayEnter();
   for (const [name, rows] of Object.entries(tables)) for (const row of rows) {
+    if (!entry && ENTRY_ONLY.has(name)) continue;
     const id = rowKey(name, row), doc = JSON.stringify(row);
     if (sent.get(`${name}:${id}`) !== doc) out.push({ tbl: name, id, doc });
   }
-  if (!LIVE) for (const id of Object.keys(AGG)) { const doc = aggDoc(id); if (sent.get(`agg:${id}`) !== doc) out.push({ tbl: 'agg', id, doc }); }
+  if (!LIVE && entry) for (const id of Object.keys(AGG)) { const doc = aggDoc(id); if (sent.get(`agg:${id}`) !== doc) out.push({ tbl: 'agg', id, doc }); }
   const ev = unsent.splice(0).reverse().map((e) => ({ kind: e.kind, text: String(e.text ?? ''), obj: String(e.obj ?? ''), basis: String(e.basis ?? '') }));
   // what failed stays different from 'sent' and goes again with the next action
   saveRows(out, ev, notes.reverse().join(' · ').slice(0, 250)).then((ok) => { if (ok) for (const r of out) sent.set(`${r.tbl}:${r.id}`, r.doc); else unsent.unshift(...ev.reverse()); });
