@@ -1,0 +1,4 @@
+﻿full_name;email;role;scope
+# Пример / Namuna (строки с # пропускаются): ;;;
+# Ф.И.О. полностью;name@example.uz;acc;R10-S1;
+# role: head, fin, auditor, admin = вся республика (scope пустой); region = R10; chair, acc = R10-S1; group = R10-S1-G1;;;

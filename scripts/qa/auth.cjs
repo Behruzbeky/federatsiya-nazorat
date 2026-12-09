@@ -34,6 +34,12 @@ const api = async (p, body) => (await fetch(BASE + p, body ? { method: 'POST', b
     ok(!(await p.evaluate(() => Object.keys(localStorage).concat(Object.values(sessionStorage)).join(' '))).includes('eyJ'), 'no access token in browser storage');
     // reload restores the session without a new login record
     await p.reload(); await p.waitForSelector('.page'); st = await api('/__test/state'); ok(st.audit.length === 2, 'reload: session restored, no extra login entry');
+    // duplicated tab: the copy gets the sign-in screen, the original keeps working
+    const dup = await ctx.newPage(); await dup.goto(BASE + '/');
+    await dup.evaluate((kv) => { for (const [k, v] of kv) sessionStorage.setItem(k, v); }, await p.evaluate(() => Object.entries(sessionStorage)));
+    await dup.reload(); await dup.waitForSelector('#lgErr:not([hidden])'); ok(await dup.locator('[name=email]').isVisible(), 'duplicated tab: sign-in screen with a note');
+    await p.reload(); await p.waitForSelector('.page'); ok((await p.locator('#top').innerText()).includes('Rahimova'), 'original tab still signed in');
+    await dup.close();
     // logout
     await p.click('[data-action=logout]'); await p.waitForSelector('[name=email]'); await p.waitForTimeout(400); st = await api('/__test/state');
     ok(st.audit.at(-1)[0] === 'auth.logout' && !(await p.evaluate(() => sessionStorage.getItem('fn.auth'))), 'logout: audited, saved session removed');
@@ -52,6 +58,27 @@ const api = async (p, body) => (await fetch(BASE + p, body ? { method: 'POST', b
     await creds('noscope@fn.uz', 'NoScope-Pass-12'); await p.waitForSelector('[name=code]');
     await p.fill('[name=code]', (await api('/__test/totp?secret=JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP')).code); await p.click('#loginForm [type=submit]');
     await err(); ok(await p.locator('[name=email]').count() === 1, 'accountant with no organisation: refused');
+    // administrator script: create from a CSV, sign in with the temporary password, reset with 2FA removal, switch off
+    const fs = require('fs'), os = require('os'), { execFileSync } = require('child_process');
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'fnusers-')), envs = { ...process.env, FN_API: BASE, FN_SERVICE_KEY: 'test-service-key', FN_OUT: tmp };
+    const users = (...a) => { try { return execFileSync('python', [path.join(__dirname, '..', 'users.py'), ...a], { env: envs, encoding: 'utf8' }); } catch (e) { return 'EXIT ' + e.status + ' ' + e.stdout + e.stderr; } };
+    fs.writeFileSync(path.join(tmp, 'bad.csv'), ['full_name;email;role;scope', 'A;not-an-email;acc;R10-S1', 'B;b@fn.uz;region;R10-S1', ''].join('\n'));
+    const bad = users('add', path.join(tmp, 'bad.csv')); ok(bad.includes('nothing created') && bad.includes('line 2') && bad.includes('line 3'), 'users.py: bad file refused as a whole');
+    fs.writeFileSync(path.join(tmp, 'people.csv'), ['﻿full_name;email;role;scope', '# example;x@y.uz;acc;R10-S1', 'N. Karimova;nk@fn.uz;acc;r10-s1', 'O. Alimov;head@fn.uz;head;', ''].join('\n'));
+    const out = users('add', path.join(tmp, 'people.csv')); ok(/1 created, 1 skipped, 0 failed/.test(out), 'users.py add: new one made, existing one skipped');
+    const pwFile = fs.readdirSync(tmp).find((f) => f.startsWith('new-accounts')); const row = fs.readFileSync(path.join(tmp, pwFile), 'utf8').split(/\r?\n/)[1].split(';');
+    ok(/^([A-Za-z2-9]{4}-){3}[A-Za-z2-9]{4}$/.test(row[4]) && row[3] === 'R10-S1', 'temporary password in the private file: ' + row[4].replace(/./g, '*').slice(0, 6) + '…');
+    await creds('nk@fn.uz', row[4]); await p.waitForSelector('.mfa-qr'); const sec2 = (await p.locator('code.mono').innerText()).trim();
+    await p.fill('[name=code]', (await api('/__test/totp?secret=' + sec2)).code); await p.click('#loginForm [type=submit]'); await p.waitForSelector('[name=pw1]');
+    await p.fill('[name=pw1]', 'Karimova-Own-Pass1'); await p.fill('[name=pw2]', 'Karimova-Own-Pass1'); await p.click('#loginForm [type=submit]'); await p.waitForSelector('.page');
+    ok((await p.locator('#top').innerText()).includes('Karimova'), 'new account: temporary password -> 2FA -> own password -> in');
+    await p.click('[data-action=logout]'); await p.waitForSelector('[name=email]');
+    const rs = users('reset', 'nk@fn.uz', '--2fa'); const pw2 = (rs.match(/password\s+(\S+)/) || [])[1];
+    await creds('nk@fn.uz', pw2 || 'x'); await p.waitForSelector('.mfa-qr'); ok(true, 'reset --2fa: new temporary password works, phone app set up again');
+    await p.click('[data-auth=cancel]'); await p.waitForSelector('[name=email]');
+    users('off', 'nk@fn.uz'); await creds('nk@fn.uz', pw2); const offMsg = await err(); ok(offMsg.length > 10 && await p.locator('[name=email]').count() === 1, 'off: cannot sign in');
+    ok(/nk@fn.uz .*OFF/.test(users('list')), 'list shows the switched-off account');
+    fs.rmSync(tmp, { recursive: true, force: true });
     // rate limit
     await api('/__test/reset', {}); for (let i = 0; i < 6; i++) await creds('x@fn.uz', 'bad-password-x');
     ok((await err()).length > 10, 'too many attempts -> rate-limit message');

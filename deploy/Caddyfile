@@ -13,6 +13,14 @@
 {$PROXY_DOMAIN} {
 	encode zstd gzip
 
+	# User administration (scripts/users.py) only from the server itself, never from the internet.
+	@admin path /auth/v1/admin /auth/v1/admin/*
+	handle @admin {
+		@outside not remote_ip private_ranges
+		respond @outside 404
+		reverse_proxy api-gw:8000
+	}
+
 	# Only the APIs the app uses. GraphQL, MCP, SSO and OAuth endpoints stay closed.
 	@api path /auth/v1/* /rest/v1/* /realtime/v1/* /storage/v1/* /functions/v1/*
 	handle @api {

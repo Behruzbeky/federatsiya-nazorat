@@ -8,7 +8,7 @@ alter table profiles add column if not exists password_set_at timestamptz;      
 -- Issuing a temporary password: the admin sets must_change_password = true; this records when.
 create or replace function profile_flag_time() returns trigger language plpgsql set search_path = '' as $$
 begin
-  if new.must_change_password and (tg_op = 'INSERT' or not old.must_change_password) then new.flagged_at := now(); end if;
+  if new.must_change_password and (tg_op = 'INSERT' or not old.must_change_password) then new.flagged_at := clock_timestamp(); end if;
   return new;
 end $$;
 drop trigger if exists profile_flag_time on profiles;
@@ -59,3 +59,14 @@ begin
 end $$;
 revoke all on function audit_session(text) from public, anon;
 grant execute on function audit_session(text) to authenticated;
+
+-- Administrator tool (scripts/users.py, service_role only): mark a fresh temporary password, so the person must
+-- replace it at the next sign-in. Called right after the Auth server stored that password.
+create or replace function admin_issue_temp(p_user uuid) returns void language plpgsql security definer set search_path = '' as $$
+begin
+  update public.profiles set must_change_password = true, flagged_at = clock_timestamp() where user_id = p_user;
+  if not found then raise exception 'no profile for %', p_user; end if;
+  perform public.write_audit('admin.temp_password', p_user::text, 'Vaqtinchalik parol berildi');
+end $$;
+revoke all on function admin_issue_temp(uuid) from public, anon, authenticated;
+grant execute on function admin_issue_temp(uuid) to service_role;

@@ -48,7 +48,7 @@ function wireLogin() {
    temporary one is still in use -> role and scope from the profile in the database. */
 let auth = null; // the auth module, loaded only in server mode
 const errText = (e) => t({ invalid_credentials: 'err_invalid', invalid_grant: 'err_invalid', rate: 'err_rate', network: 'err_network',
-  mfa_verification_failed: 'err_mfa', mfa: 'err_mfa', weak_password: 'pwRules', same_password: 'err_samePw', no_profile: 'err_noprofile' }[e && e.code] || 'err_server');
+  mfa_verification_failed: 'err_mfa', mfa: 'err_mfa', weak_password: 'pwRules', same_password: 'err_samePw', no_profile: 'err_noprofile', user_banned: 'err_noprofile' }[e && e.code] || 'err_server');
 function roleFromProfile(p) {
   const tpl = ROLES.find((r) => r.id === p.role && r.id !== 'overview');
   if (!tpl) return null;
@@ -127,7 +127,10 @@ function serverLogin() {
   });
 }
 async function restoreServerSession() {
-  try { auth = await import('./auth.js'); await auth.refresh(); if (auth.aal() !== 'aal2') throw new Error(); await finishLogin(true); }
+  try {
+    auth = await import('./auth.js');
+    if (await auth.isDuplicateTab()) { $('#login').hidden = false; showErr(t('dupTab')); return; }
+    await auth.refresh(); if (auth.aal() !== 'aal2') throw new Error(); await finishLogin(true); }
   catch (e) { await auth?.signOut(); $('#login').hidden = false; if (e && e.code === 'no_profile') showErr(e); }
   if (!S.role) $('#login').hidden = false;
 }

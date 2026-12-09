@@ -6,6 +6,28 @@ import { AUTH } from './config.js';
 
 const base = location.origin; // Caddy serves the API on the app's own origin
 const KEY = 'fn.auth';
+const TAB = 'fn.tab'; // which tab owns the saved session
+
+/* A duplicated browser tab copies sessionStorage, refresh token included. Two tabs using one rotating refresh token
+   make the Auth server revoke the whole session in both. So each tab has an id: on load a tab asks the others
+   whether the id is taken; if a live tab answers, this one is the copy and starts with the sign-in screen. */
+const channel = typeof BroadcastChannel === 'function' ? new BroadcastChannel('fn-auth') : null;
+const store = { get: (k) => { try { return sessionStorage.getItem(k); } catch (e) { return null; } },
+  set: (k, v) => { try { sessionStorage.setItem(k, v); } catch (e) { /* ignore */ } }, del: (k) => { try { sessionStorage.removeItem(k); } catch (e) { /* ignore */ } } };
+let tabId = store.get(KEY) ? store.get(TAB) : null; // no saved session: the id is not needed, a new one comes with the next sign-in
+let checked = false; // until the duplicate check is done this tab does not answer for its id
+if (channel) channel.onmessage = (e) => { if (checked && tabId && e.data && e.data.ask === tabId) channel.postMessage({ here: tabId }); };
+export function isDuplicateTab() {
+  if (!channel || !tabId) { checked = true; return Promise.resolve(false); }
+  return new Promise((done) => {
+    const ask = tabId;
+    const on = (e) => { if (e.data && e.data.here === ask) finish(true); };
+    const finish = (dup) => { channel.removeEventListener('message', on); clearTimeout(t); if (dup) { tabId = null; store.del(TAB); store.del(KEY); } checked = true; done(dup); };
+    channel.addEventListener('message', on);
+    const t = setTimeout(() => finish(false), 250);
+    channel.postMessage({ ask });
+  });
+}
 let session = null; // { access, refresh, expires, user }
 let timer = null;
 
@@ -28,7 +50,9 @@ async function call(path, { method = 'GET', body, token } = {}) {
 
 function keep(data) {
   session = { access: data.access_token, refresh: data.refresh_token, expires: Date.now() + (data.expires_in || 900) * 1000, user: data.user || session?.user };
-  try { sessionStorage.setItem(KEY, session.refresh); } catch (e) { /* storage blocked: session ends with the page */ }
+  if (!tabId) { tabId = crypto.randomUUID(); store.set(TAB, tabId); }
+  checked = true; // a tab holding a session owns its id
+  store.set(KEY, session.refresh); // storage blocked: the session ends with the page
   clearTimeout(timer); // renew a minute before the 15-minute token runs out
   timer = setTimeout(() => refresh().catch(() => document.dispatchEvent(new CustomEvent('fn-auth-lost'))), Math.max(10e3, session.expires - Date.now() - 60e3));
 }

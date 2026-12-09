@@ -4,7 +4,7 @@
 // js/config.js switched to server mode. Test hooks: GET /__test/state, POST /__test/reset.
 //   node scripts/qa/mock-supabase.cjs [port]
 const http = require('http'), fs = require('fs'), path = require('path'), crypto = require('crypto');
-const ROOT = path.join(__dirname, '..', '..'), PORT = +process.argv[2] || 8790, ANON = 'test-anon-key';
+const ROOT = path.join(__dirname, '..', '..'), PORT = +process.argv[2] || 8790, ANON = 'test-anon-key', SERVICE = 'test-service-key';
 const B32 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
 const b32 = (buf) => { let bits = '', out = ''; for (const b of buf) bits += b.toString(2).padStart(8, '0'); for (let i = 0; i + 5 <= bits.length; i += 5) out += B32[parseInt(bits.slice(i, i + 5), 2)]; return out; };
 const unb32 = (s) => { let bits = ''; for (const c of s) bits += B32.indexOf(c).toString(2).padStart(5, '0'); const out = []; for (let i = 0; i + 8 <= bits.length; i += 8) out.push(parseInt(bits.slice(i, i + 8), 2)); return Buffer.from(out); };
@@ -35,7 +35,33 @@ http.createServer((req, res) => {
     if (p === '/__test/totp') return send(200, { code: totp(url.searchParams.get('secret')) });
     if (p.startsWith('/auth/v1/') || p.startsWith('/rest/v1/')) {
       st.calls.push(req.method + ' ' + p + (url.searchParams.get('grant_type') ? '?' + url.searchParams.get('grant_type') : ''));
-      if (req.headers.apikey !== ANON) return send(401, { message: 'no apikey' });
+      if (req.headers.apikey !== ANON && req.headers.apikey !== SERVICE) return send(401, { message: 'no apikey' });
+      // administrator calls with the service_role key (scripts/users.py)
+      if (req.headers.authorization === 'Bearer ' + SERVICE) {
+        let m; const pubA = (id) => { const u = st.users[id]; return { id, email: u.email, banned_until: u.banned || null, factors: u.factors.map(({ secret, ...f }) => f) }; };
+        if (p === '/auth/v1/admin/users' && req.method === 'GET') return send(200, { users: Object.keys(st.users).map(pubA) });
+        if (p === '/auth/v1/admin/users' && req.method === 'POST') {
+          if (Object.values(st.users).some((u) => u.email === j.email)) return send(422, { error_code: 'email_exists' });
+          const id = 'n' + crypto.randomBytes(4).toString('hex'); st.users[id] = { email: j.email, password: j.password, factors: [], profile: null }; return send(200, pubA(id));
+        }
+        if ((m = p.match(/^\/auth\/v1\/admin\/users\/([^/]+)$/))) {
+          const u = st.users[m[1]]; if (!u) return send(404, {});
+          if (req.method === 'DELETE') { delete st.users[m[1]]; return send(200, {}); }
+          if (j.password) { u.password = j.password; u.pwChanged = false; }
+          if (j.ban_duration) u.banned = j.ban_duration !== 'none';
+          return send(200, pubA(m[1]));
+        }
+        if ((m = p.match(/^\/auth\/v1\/admin\/users\/([^/]+)\/factors$/))) return send(200, st.users[m[1]].factors.map(({ secret, ...f }) => f));
+        if ((m = p.match(/^\/auth\/v1\/admin\/users\/([^/]+)\/factors\/([^/]+)$/))) { const u = st.users[m[1]]; u.factors = u.factors.filter((f) => f.id !== m[2]); return send(200, {}); }
+        if (p === '/rest/v1/profiles' && req.method === 'POST') {
+          if (!/^(head|fin|region|chair|acc|group|auditor|admin)$/.test(j.role)) return send(400, { message: 'invalid input value for enum app_role' });
+          const { user_id, ...prof } = j; st.users[user_id].profile = prof; return send(201);
+        }
+        if (p === '/rest/v1/profiles' && req.method === 'PATCH') { Object.assign(st.users[url.searchParams.get('user_id').slice(3)].profile, j); return send(204); }
+        if (p === '/rest/v1/profiles') return send(200, Object.entries(st.users).filter(([, u]) => u.profile).map(([id, u]) => ({ user_id: id, ...u.profile })));
+        if (p === '/rest/v1/rpc/admin_issue_temp') { const u = st.users[j.p_user]; u.profile.must_change_password = true; u.pwChanged = false; st.audit.push(['admin.temp_password', j.p_user]); return send(204); }
+        return send(404, { message: 'not in mock (admin)' });
+      }
       const me = who(req);
       if (p === '/auth/v1/token') {
         if (url.searchParams.get('grant_type') === 'password') {
@@ -43,9 +69,10 @@ http.createServer((req, res) => {
           if (st.fails[ip] >= 5) return send(429, { error_code: 'over_request_rate_limit' });
           const uid = Object.keys(st.users).find((k) => st.users[k].email === j.email && st.users[k].password === j.password);
           if (!uid) { st.fails[ip]++; return send(400, { code: 400, error_code: 'invalid_credentials', msg: 'Invalid login credentials' }); }
+          if (st.users[uid].banned) return send(400, { error_code: 'user_banned' });
           return send(200, { ...token(uid, 'aal1'), user: pubUser(uid) });
         }
-        const r = st.refresh[j.refresh_token]; if (!r) return send(400, { error_code: 'refresh_token_not_found' });
+        const r = st.refresh[j.refresh_token]; if (!r || st.users[r.uid].banned) return send(400, { error_code: 'refresh_token_not_found' });
         delete st.refresh[j.refresh_token]; return send(200, { ...token(r.uid, r.aal), user: pubUser(r.uid) });
       }
       if (!me) return send(401, { error_code: 'bad_jwt' });
