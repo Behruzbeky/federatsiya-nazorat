@@ -1,7 +1,7 @@
 import {t,mon} from '../i18n.js';
 import {societies,bank,obligations,can,canReopen,S,log} from '../store.js';
 import {MONTHS,YEAR,AGG,monthEnded,LAST_ENDED} from '../data.js';
-import {closings} from '../local-records.js';
+import {closings, closingFor} from '../local-records.js';
 import {F,opt,wire} from './_common.js';
 import {esc,num,card,toast} from '../ui.js';
 
@@ -17,7 +17,7 @@ function selection(){
   const unclear=rows.filter(r=>r.status==='unclear');
   const obs=obligations().filter(o=>o.from===org.id && o.month===month);
   const stats={total:sum(rows),dues,unclear:sum(unclear),other:sum(rows)-dues-sum(unclear),allocated:sum(obs),paid:obs.reduce((s,o)=>s+o.paid,0)};
-  const closed=closings.find(c=>c.society===org.id && c.month===month && !c.reopened);
+  const closed=closingFor(org.id, month);
   return {org,month,rows,stats,closed,unclear};
 }
 export function render(){
@@ -49,7 +49,7 @@ export function mount(el,rerender){
       if(!monthEnded(month)){toast(t('monthOpen',{m:mon(month)}),'bad');return;}
       const incomplete=selection().rows.some(r=>r.payroll?.length && Math.abs(r.amount-r.payroll.reduce((n,l)=>n+l.amount,0))>=0.005);
       if(incomplete || unclear.length || Math.abs(control-stats.total)>=0.005 || Math.abs(AGG[org.id].received[month]-stats.dues)>=0.005){toast(t('resolveFirst'),'bad');return;}
-      const c={id:crypto.randomUUID(),society:org.id,account:org.account,month,control,stats,at:new Date(),user:S.role.user};
+      const c={id:crypto.randomUUID(),society:org.id,account:org.account,year:YEAR,month,control,stats,at:new Date(),user:S.role.user};
       closings.unshift(c);log('register',t('closePeriod'),c.id,org.name+' · '+mon(month)+' · '+control);
     }
     rerender();toast(t(closed?'periodReopened':'periodClosedOk',{m:mon(month),o:org.name}));

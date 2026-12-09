@@ -56,7 +56,7 @@ function roleFromProfile(p) {
   const scope = p.scope_group ? ['group', p.scope_group] : !p.scope_org || p.scope_org === 'CENTER' ? ['republic'] : /^R\d+$/.test(p.scope_org) ? ['region', p.scope_org] : ['society', p.scope_org];
   // only the central roles may be republic-wide; a regional or society role without its organisation gets nothing
   if (scope[0] === 'republic' && tpl.scope[0] !== 'republic') return null;
-  return { ...tpl, scope, user: p.full_name };
+  return { ...tpl, scope, user: p.full_name, uid: p.id };
 }
 function loginStep(html) {
   const f = $('#loginForm'); f.setAttribute('autocomplete', 'on');

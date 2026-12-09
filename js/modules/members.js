@@ -4,7 +4,7 @@ import { readTable, cellDate } from '../table-read.js';
 import { t, mon } from '../i18n.js';
 import { table, pill, esc, money, date, num, short, icon, drawer, closeDrawer, toast, kpi, pct } from '../ui.js';
 import { members, S, orgName, regionName, scopeType, groups, societies, log, resetCache, can } from '../store.js';
-import { nextCardNumber, AGG, MEMBERS, TODAY, REGIONS, memberDebt, memberAdvance, memberRate, TARIFFS, byId, MONTHS, YEAR, CODES } from '../data.js';
+import { nextCardNumber, AGG, MEMBERS, TODAY, REGIONS, memberDebt, memberAdvance, memberRate, TARIFFS, byId, MONTHS, YEAR, CODES, accrue, entryMonth } from '../data.js';
 import { F, wire, opt, drillBar } from './_common.js';
 import { downloadXLSX, printReport } from '../export.js';
 
@@ -114,11 +114,12 @@ export function mount(el, rerender) {
       if (MEMBERS.some(m => m.doc.toLowerCase() === values.doc.toLowerCase())) { toast(t('duplicate'),'bad'); return; }
       const group = choices.find(g => g.id === values.group);
       if (!group) return;
-      if (isClosed(group.society, MONTHS - 1)) { toast(t('periodLocked'), 'bad'); return; } // closed month: its figures must not change
-      const member = {...values, cardNo:nextCardNumber(group.region), id: 'M-' + crypto.randomUUID(), society: group.society, region: group.region,
-        joined: new Date(TODAY), startM: MONTHS-1, paid: 0, due: 1, status:'active', benefit:'', phone:values.phone.trim() || '—', ph:0.5};
+      const em = entryMonth();
+      if (em !== null && isClosed(group.society, em)) { toast(t('periodLocked'), 'bad'); return; } // closed month: its figures must not change
+      const member = accrue({...values, cardNo:nextCardNumber(group.region), id: 'M-' + crypto.randomUUID(), society: group.society, region: group.region,
+        joined: new Date(TODAY), startYear: TODAY.getFullYear(), startMonth: TODAY.getMonth(), paid: 0, status:'active', benefit:'', phone:values.phone.trim() || '—', ph:0.5});
       MEMBERS.unshift(member);
-      AGG[member.society].charged[member.startM] += memberRate(member);
+      for (let k = member.startM; k < MONTHS; k++) AGG[member.society].charged[k] += memberRate(member);
       log('member', member.name, member.id, member.order);
       S.filters.members = {q:member.doc}; S.pages.members=0;
       resetCache(); closeDrawer(); rerender(); toast(t('saved'));
@@ -191,9 +192,13 @@ function importMembers(rows, rerender) {
     if (docs.has(doc.toLowerCase())) return rejected.push([line, name, 'mr_dup']);
     const soc = col.society === undefined ? scope[0] : bySoc.get(norm(get(r, 'society')));
     if (!soc) return rejected.push([line, name, 'mr_society']);
-    if (isClosed(soc.id, MONTHS - 1)) return rejected.push([line, name, 'periodLocked']);
-    const gn = parseInt(get(r, 'group'), 10);
-    const group = byId[soc.groups.find((g) => byId[g].n === gn) || soc.groups[0]];
+    const em = entryMonth();
+    if (em !== null && isClosed(soc.id, em)) return rejected.push([line, name, 'periodLocked']);
+    // an empty group goes to the first group; a group number that does not exist is an error, never a silent default
+    const gt = get(r, 'group'), gn = /^\d+$/.test(gt) ? +gt : NaN;
+    const gid = gt ? soc.groups.find((g) => byId[g].n === gn) : soc.groups[0];
+    if (!gid) return rejected.push([line, name, 'mr_group']);
+    const group = byId[gid];
     const jt = get(r, 'joined');
     const joined = jt ? cellDate(jt) : new Date(TODAY);
     if (!joined || joined > TODAY) return rejected.push([line, name, 'mr_date']);
@@ -203,12 +208,13 @@ function importMembers(rows, rerender) {
     docs.add(doc.toLowerCase());
     // charging in the system starts with the month of the import; balances from before come with the opening-balance step
     added.push({ id: 'M-' + crypto.randomUUID(), cardNo: card(soc.region), name, doc, order: get(r, 'order').slice(0, 40) || '—',
-      society: soc.id, region: soc.region, group: group.id, joined, startM: MONTHS - 1, due: 1, paid: 0, status: 'active', benefit,
+      society: soc.id, region: soc.region, group: group.id, joined, startYear: TODAY.getFullYear(), startMonth: TODAY.getMonth(), paid: 0, status: 'active', benefit,
       phone: get(r, 'phone').slice(0, 40) || '—', employer: get(r, 'employer').slice(0, 180), ph: 0.5, imported: true });
   });
   if (added.length) {
+    for (const m of added) accrue(m);
     prepend(MEMBERS, added.slice());
-    for (const m of added) AGG[m.society].charged[m.startM] += memberRate(m);
+    for (const m of added) for (let k = m.startM; k < MONTHS; k++) AGG[m.society].charged[k] += memberRate(m);
     log('member', t('mImported', { n: added.length }), added[0].id, `${added.length} / ${rows.length - 1}`);
     S.filters.members = {}; S.pages.members = 0; resetCache();
   }

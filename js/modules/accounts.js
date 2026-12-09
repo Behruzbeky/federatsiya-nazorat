@@ -9,7 +9,7 @@ const KIND = { head: 'republic', fin: 'republic', auditor: 'republic', admin: 'r
 const roleName = (id) => t((ROLES.find((r) => r.id === id) || {}).key || id);
 const scopeOptions = (kind) => (kind === 'region' ? REGIONS : kind === 'society' ? SOCIETIES : kind === 'group' ? GROUPS : [])
   .map((o) => `<option value="${esc(o.id)}">${esc(o.id)} · ${esc(orgName(o.id))}</option>`).join('');
-const errKey = { email_exists: 'acc_errExists', bad_email: 'acc_errEmail', bad_name: 'acc_errName', bad_scope: 'acc_errScope', not_self: 'acc_errSelf' };
+const errKey = { email_exists: 'acc_errExists', bad_email: 'acc_errEmail', bad_name: 'acc_errName', bad_scope: 'acc_errScope', not_self: 'acc_errSelf', last_admin: 'acc_errLastAdmin' };
 
 let api = null;
 export async function mount(box) {
@@ -50,16 +50,20 @@ export async function mount(box) {
   box.addEventListener('click', async (e) => {
     const b = e.target.closest('[data-acc]'); if (!b) return;
     const [act, id] = b.dataset.acc.split(':');
+    if (b.dataset.busy) return;
     try {
+      if (b.dataset.sure === '1' || !['reset', 'reset2'].includes(act)) b.dataset.busy = '1';
       if (act === 'reset' || act === 'reset2') {
         if (b.dataset.sure !== '1') { b.dataset.sure = '1'; b.textContent = t('acc_sure'); setTimeout(() => { delete b.dataset.sure; draw(); }, 4000); return; }
         showPassword(await api.reset(id, act === 'reset2')); draw();
       } else if (act === 'off' || act === 'on') { await api.active(id, act === 'on'); draw(); }
       else if (act === 'journal') {
         const rows = await api.audit();
-        drawer(t('acc_journal'), `<div class="tbl-wrap"><table class="tbl"><tbody>${rows.map((a) => `<tr><td class="mono small">${esc(a.at.slice(0, 19))}</td><td>${esc(a.full_name || '—')}</td><td class="mono small">${esc(a.kind)}</td><td>${esc(a.object || '')}${a.basis ? ' · ' + esc(a.basis) : ''}</td></tr>`).join('')}</tbody></table></div>`);
+        const chk = await api.verify().catch(() => null);
+        const seal = chk ? `<p style="color:var(${chk.ok ? '--ok' : '--bad-t'});font-weight:600">${esc(chk.ok ? t('acc_chainOk', { n: chk.checked }) : t('acc_chainBad', { id: chk.first_bad }))}</p>` : '';
+        drawer(t('acc_journal'), `${seal}<div class="tbl-wrap"><table class="tbl"><tbody>${rows.map((a) => `<tr><td class="mono small">${esc(a.at.slice(0, 19))}</td><td>${esc(a.full_name || '—')}</td><td class="mono small">${esc(a.kind)}</td><td>${esc(a.object || '')}${a.basis ? ' · ' + esc(a.basis) : ''}</td></tr>`).join('')}</tbody></table></div>`);
       }
-    } catch (err) { toast(t(errKey[err.code] || 'err_server'), 'bad'); }
+    } catch (err) { toast(t(errKey[err.code] || 'err_server'), 'bad'); } finally { delete b.dataset.busy; }
   });
   document.getElementById('drawer').addEventListener('click', (e) => { if (e.target.closest('[data-acc=close]')) closeDrawer(); });
   draw();

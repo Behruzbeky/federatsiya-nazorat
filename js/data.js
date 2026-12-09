@@ -63,7 +63,8 @@ const isoOf = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, 
 export const HOLIDAY_INFO = new Map();
 {
   const base = [];
-  for (const y of [2025, 2026, 2027, 2028]) for (const d of FIXED) base.push([`${y}-${d}`, 'fixed']);
+  // fixed holidays recur every year: the financial year, the one before and the deadline years after it
+  for (let y = Math.min(2025, YEAR - 1); y <= Math.max(2028, YEAR + 2); y++) for (const d of FIXED) base.push([`${y}-${d}`, 'fixed']);
   for (const d of MOVABLE) base.push([d, 'movable']);
   for (const d of PROVISIONAL) base.push([d, 'provisional']);
   for (const d of HOLIDAY_EDITS.add) if (/^\d{4}-\d{2}-\d{2}$/.test(d)) base.push([d, 'admin']);
@@ -237,6 +238,17 @@ for (const g of GROUPS) {
   g.head = m ? m.name.split(' ').slice(0, 2).join(' ') : '—';
 }
 export const memberRate = (m) => TARIFF.monthly * (1 - (BENEFITS[m.benefit] || 0));
+/** A member entered in the system (startYear/startMonth = month of entry) owes every month from entry to the last open
+ *  month of the financial year shown. Entered in January while December is being closed: the charges belong to the new
+ *  year, which this year's figures do not show. */
+export function accrue(m) {
+  if (m.startYear > YEAR) { m.startM = MONTHS; if (m.status === 'active') m.due = 0; return m; }
+  m.startM = m.startYear < YEAR ? 0 : Math.min(m.startMonth, MONTHS);
+  if (m.status === 'active') m.due = Math.max(0, MONTHS - m.startM);
+  return m;
+}
+/** The months a member entered today is charged for (none when the entry belongs to the next financial year). */
+export const entryMonth = () => (TODAY.getFullYear() > YEAR ? null : TODAY.getMonth());
 export const memberDebt = (m) => Math.max(0,(m.due - m.paid) * memberRate(m) - (m.payrollCredit || 0));
 /** Paid through payroll beyond what is owed: kept as an advance for the coming months, never dropped. */
 export const memberAdvance = (m) => Math.max(0, Math.round(((m.payrollCredit || 0) - (m.due - m.paid) * memberRate(m)) * 100) / 100);
@@ -289,7 +301,8 @@ function makeOb(o) {
     else if (roll < 0.94) { paid = Math.round(o.amount * (0.3 + R() * 0.5)); orderDate = addDays(dueDate, int(-2, 6)); bankDate = addDays(orderDate, 1); }
     else if (roll < 0.97) { orderDate = addDays(dueDate, int(0, 3)); } // order issued, bank not confirmed
   } else if (roll < 0.22) { orderDate = addDays(TODAY, -int(0, 2)); }
-  if (bankDate && bankDate > TODAY) bankDate = null;
+  if (bankDate && bankDate > TODAY) { bankDate = null; paid = 0; }
+  if (orderDate && orderDate > TODAY) orderDate = null;
   const status = !closed && !paid ? (orderDate ? 'ordered' : 'pending')
     : paid >= o.amount ? (bankDate <= dueDate ? 'done' : 'doneLate')
     : paid > 0 ? 'partial' : orderDate ? 'unconfirmed' : 'overdue';

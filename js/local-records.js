@@ -1,6 +1,6 @@
 import { STATE, saveServer } from './server-state.js';
 import { AUTH } from './config.js';
-import { nextCardNumber, distribute, MEMBERS, BANK, AGG, OBLIGATIONS, AUDIT, nthWorkday, iso, refreshDeadline } from './data.js';
+import { nextCardNumber, distribute, MEMBERS, BANK, AGG, OBLIGATIONS, AUDIT, nthWorkday, iso, refreshDeadline, YEAR, MONTHS, TODAY, memberRate, accrue } from './data.js';
 
 export const allocations = [];
 // ref -> its allocations (incl. voided). Built on first use, kept in step by addAllocation; replaces full scans per receipt.
@@ -17,7 +17,10 @@ export function bulk(fn) { pending = new Map(); try { return fn(); } finally { c
 export function addAllocation(a) { if (refIndex) (refIndex.get(a.ref) || refIndex.set(a.ref, []).get(a.ref)).push(a); addFront(allocations, a); }
 export const addObligation = (o) => addFront(OBLIGATIONS, o);
 export const closings = [];
-export const isClosed = (society, month) => closings.some(c => c.society === society && c.month === month && !c.reopened);
+// a closing belongs to one financial year: January 2027 never inherits the lock of January 2026
+const closingYear = (c) => c.year ?? (c.month === 11 && c.at instanceof Date && c.at.getMonth() === 0 ? c.at.getFullYear() - 1 : 2026);
+export const closingFor = (society, month) => closings.find(c => c.society === society && c.month === month && !c.reopened && closingYear(c) === YEAR);
+export const isClosed = (society, month) => !!closingFor(society, month);
 export const districtContacts = [];
 const tables = { districtContacts, members: MEMBERS, bank: BANK, obligations: OBLIGATIONS, allocations, closings };
 const rowKey = (name, row) => name === 'bank' && row.dupOf ? row.id + ':duplicate' : row.id;
@@ -67,9 +70,18 @@ if (state) {
       const all = added.concat(rows); rows.length = 0; for (const row of all) rows.push(row); // no spread: thousands of rows
     }
     for (const m of MEMBERS) if (!m.cardNo) m.cardNo = nextCardNumber(m.region);
-    // saved totals cover the months open when they were saved; months opened since keep the fresh values
+    // saved totals cover the months open when they were saved, of THEIR financial year; months opened since keep the
+    // fresh values, and totals of another year are not carried over at all
     const fit = (saved, fresh) => fresh.map((v, i) => i < saved.length ? saved[i] : v);
-    for (const [id, a] of Object.entries(state.agg || {})) AGG[id] = { charged: fit(a.charged, AGG[id].charged), received: fit(a.received, AGG[id].received) };
+    const savedLen = {};
+    if ((state.aggYear ?? 2026) === YEAR) for (const [id, a] of Object.entries(state.agg || {})) { AGG[id] = { charged: fit(a.charged, AGG[id].charged), received: fit(a.received, AGG[id].received) }; savedLen[id] = a.charged.length; }
+    // members entered in the system keep accruing dues every month: charge the months opened since the last save
+    for (const m of MEMBERS) {
+      if (m.startYear === undefined) continue;
+      accrue(m);
+      if (m.status !== 'active' || !AGG[m.society]) continue;
+      for (let k = Math.max(m.startM, savedLen[m.society] ?? 0); k < MONTHS; k++) AGG[m.society].charged[k] += memberRate(m);
+    }
     // deadlines of unpaid saved transfers follow the current calendar (a day off added by decree moves them)
     for (const o of OBLIGATIONS) if (o.allocationId && !o.paid && !['done', 'doneLate', 'voided'].includes(o.status)) o.dueDate = nthWorkday(o.month, o.kind === 'region' ? 3 : 5);
     for (const o of OBLIGATIONS) refreshDeadline(o); // saved rows carry the overdue days of the day they were saved
@@ -147,11 +159,11 @@ export function saveLocal(event) {
     changes[name] = rows.filter(row => baseline[name].get(rowKey(name,row)) !== JSON.stringify(row));
   }
   if (AUTH.server) { // on the server: everyone sees it; a failed save is reported through 'fn-storage'
-    if (!noSave) saveServer('records', JSON.stringify({ ...changes, agg: AGG, events }), event && event.text);
+    if (!noSave) saveServer('records', JSON.stringify({ ...changes, agg: AGG, aggYear: YEAR, events }), event && event.text);
     return true;
   }
   try {
-    localStorage.setItem(key, JSON.stringify({ ...changes, agg: AGG, events }));
+    localStorage.setItem(key, JSON.stringify({ ...changes, agg: AGG, aggYear: YEAR, events }));
     if (storageProblem === 'full') storageProblem = null;
     return true;
   } catch (e) {

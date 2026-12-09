@@ -149,10 +149,15 @@ def publish():
         except Exception as e:
             print('  FAIL', rel, e); bad += 1; continue
         if sha(got) != sha(data): print('  DIFFERS', rel); bad += 1
+    # /api/health goes through PHP and the database: a broken config or database fails here, not on the first sign-in
     try:
-        urllib.request.urlopen(SITE + '/api/me', timeout=30); api = 'unexpected 200'
-    except urllib.error.HTTPError as e:
-        api = 'ok' if e.code == 401 else f'HTTP {e.code}'
+        h = json.loads(urllib.request.urlopen(urllib.request.Request(SITE + '/api/health', headers={'Cache-Control': 'no-cache'}), timeout=30).read())
+        api = 'ok' if h.get('ok') is True else f'unexpected {h}'
+        try:
+            urllib.request.urlopen(SITE + '/api/state', timeout=30); api = 'state readable without sign-in!'
+        except urllib.error.HTTPError as e:
+            if e.code != 401: api = f'/api/state HTTP {e.code}'
+    except urllib.error.HTTPError as e: api = f'HTTP {e.code}'
     except Exception as e: api = str(e)
     if api != 'ok': bad += 1
     print('verified over HTTPS:', len(served) - bad + (api != 'ok'), 'identical,', bad, 'problems; API:', api)

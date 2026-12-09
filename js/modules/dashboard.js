@@ -20,7 +20,7 @@ export function render() {
   const last = m.received[MONTHS - 1];
   const split = districtSplit(Math.round(last), societies().map(s => s.id), MONTHS-1);
   const regs = registers();
-  const from = f.range === 'q' ? MONTHS - 3 : f.range === 'h' ? MONTHS - 6 : 0;
+  const from = Math.max(0, f.range === 'q' ? MONTHS - 3 : f.range === 'h' ? MONTHS - 6 : 0);
   const labels = Array.from({ length: MONTHS - from }, (_, i) => mon(from + i));
 
   const top = `<div class="grid g4">

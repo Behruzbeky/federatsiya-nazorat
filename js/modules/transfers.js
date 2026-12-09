@@ -17,7 +17,7 @@ export function render() {
   rows = all.filter((o) => (!f.soc || o.from === f.soc) && (f.st === 'all' || (f.st === 'problem' ? isProblem(o) : f.st === 'open' ? isOpen(o) : o.status === f.st))
     && (f.m === '' || o.month === +f.m) && (!f.kind || o.kind === f.kind) && (!q || o.id.toLowerCase().includes(q) || orgName(o.from).toLowerCase().includes(q)))
     .sort((a, b) => b.overdueDays - a.overdueDays || b.month - a.month);
-  const due = all.filter((o) => o.dueDate < TODAY);
+  const due = all.filter((o) => o.dueDate < TODAY && o.status !== 'voided');
   const ok = due.filter((o) => o.status === 'done').length;
   const bad = all.filter((o) => isProblem(o));
   const mp = metrics().prev;
@@ -51,12 +51,15 @@ export function render() {
     </div>${table(rows, cols, { page: S.pages.transfers || 0, id: 'transfers', size: 20 })}</section>`;
 }
 
-const canOrder = (o) => ['pending', 'overdue'].includes(o.status) && can('edit');
+// a closed month is frozen: nothing is ordered, confirmed or reversed in it until it is reopened
+const canOrder = (o) => ['pending', 'overdue'].includes(o.status) && can('edit') && !isClosed(o.from, o.month);
+/** Who issued the order: the account, not the display name (two people may share a name). */
+const issuedByMe = (o) => (o.createdById != null && S.role.uid != null ? o.createdById === S.role.uid : !!o.createdBy && o.createdBy === S.role.user);
 /** A transfer is confirmed by the side that RECEIVES the money (or the central office), never by the payer
  *  and never by the person who issued the payment order. */
 function canConfirm(o) {
-  if (!['ordered', 'unconfirmed', 'partial'].includes(o.status) || !can('approve')) return false;
-  if (o.createdBy && o.createdBy === S.role.user) return false;
+  if (!['ordered', 'unconfirmed', 'partial'].includes(o.status) || !can('approve') || isClosed(o.from, o.month)) return false;
+  if (issuedByMe(o)) return false;
   const type = scopeType();
   if (type === 'republic') return true;
   if (type === 'region') return o.to === scopeId() && o.from !== scopeId();
@@ -66,6 +69,18 @@ function canConfirm(o) {
 // rows from before receipts were itemised carry one bank reference for the whole paid amount
 const receiptsOf = (o) => o.receipts || (o.bankRef && o.paid > 0 ? [{ reference: o.bankRef, amount: o.paid, date: o.bankDate }] : []);
 const activeReceipts = (o) => receiptsOf(o).filter((r) => !r.reversed);
+/** Paid amount, bank reference and status follow from the confirmations in force, in bank-date order: the transfer is
+ *  settled on the day the running total first reached the amount, whatever order they were entered in. */
+function settle(o) {
+  const left = activeReceipts(o).slice().sort((a, b) => new Date(a.date) - new Date(b.date));
+  let sum = 0, reached = null;
+  for (const r of left) { sum = Math.round((sum + r.amount) * 100) / 100; if (!reached && sum >= o.amount - 0.005) reached = r; }
+  o.paid = sum;
+  const at = reached || left.at(-1);
+  o.bankRef = at ? at.reference : null; o.bankDate = at ? new Date(at.date) : null;
+  if (reached) { o.status = o.bankDate <= o.dueDate ? 'done' : 'doneLate'; o.overdueDays = o.status === 'done' ? 0 : workdaysBetween(o.dueDate, o.bankDate); }
+  else { o.status = 'pending'; refreshDeadline(o); }
+}
 /** A confirmation entered by mistake is reversed, never deleted: by the receiving side that may confirm it,
  *  or by the central office; with a reason; not in a closed month of the paying society. */
 function canReverse(o) {
@@ -94,8 +109,8 @@ export function mount(el, rerender) {
     const o = obligations().find((x) => x.id === id);
     if (!o) return;
     if (act === 'order') {
-      if (!canOrder(o)) return;
-      o.orderNo = `PT-${Math.floor(1000 + Math.random() * 8999)}`; o.orderDate = new Date(); o.createdBy = S.role.user;
+      if (!canOrder(o)) { if (isClosed(o.from, o.month)) toast(t('periodLocked'), 'bad'); return; }
+      o.orderNo = `PT-${Math.floor(1000 + Math.random() * 8999)}`; o.orderDate = new Date(); o.createdBy = S.role.user; o.createdById = S.role.uid ?? null;
       o.status = o.dueDate < TODAY ? 'unconfirmed' : 'ordered';
       log('order', 'Toʻlov topshiriqnomasi yaratildi', o.id, o.orderNo);
     } else if (act === 'undo') {
@@ -110,17 +125,15 @@ export function mount(el, rerender) {
         event.preventDefault();
         const why = form.elements.why.value.trim();
         if (!canReverse(o) || why.length < 5) return;
+        if (isClosed(o.from, o.month)) { toast(t('periodLocked'), 'bad'); return; }
         last.reversed = { at: new Date(), by: S.role.user, reason: why };
-        const left = activeReceipts(o);
-        o.paid = Math.round(left.reduce((sum, r) => sum + r.amount, 0) * 100) / 100;
-        o.bankRef = left.at(-1)?.reference || null; o.bankDate = left.at(-1)?.date || null;
-        if (o.paid >= o.amount) { o.status = o.bankDate <= o.dueDate ? 'done' : 'doneLate'; o.overdueDays = o.status === 'done' ? 0 : workdaysBetween(o.dueDate, o.bankDate); }
-        else { o.status = 'pending'; refreshDeadline(o); }
+        settle(o);
         log('confirm', `Bank tasdigʻi bekor qilindi: ${last.reference}, ${num(last.amount)}`, o.id, why);
         closeDrawer(); resetCache(); toast(t('actionLogged')); rerender();
       };
       return;
     } else {
+      if (isClosed(o.from, o.month)) { toast(t('periodLocked'), 'bad'); return; }
       if (!canConfirm(o)) { toast(t('sod'), 'bad'); return; }
       const left = Math.round((o.amount - o.paid) * 100) / 100;
       drawer(t('attachBank'), `<form id="receipt"><label class="field">${t('bank')} · №<input name="ref" required maxlength="80"></label><label class="field">${t('date')}<input type="date" name="day" required></label><label class="field">${t('amount')} · ${t('sum')}<input type="number" min="0.01" max="${left}" step="0.01" name="amount" value="${left}" required></label><button class="btn primary" type="submit">${t('save')}</button></form>`);
@@ -135,12 +148,9 @@ export function mount(el, rerender) {
         if (!canConfirm(o) || !(amount > 0) || amount > o.amount - o.paid + 0.005) { toast(t('badConfirm'), 'bad'); return; }
         const day = new Date(form.elements.day.value + 'T00:00:00');
         if (Number.isNaN(+day) || day > TODAY) { toast(t('badConfirm'), 'bad'); return; }
-        o.bankDate = day;
-        o.receipts = receiptsOf(o).slice(); o.receipts.push({ reference, amount, date: o.bankDate });
-        o.bankRef = reference;
-        o.paid = Math.round((o.paid + amount) * 100) / 100;
-        o.status = o.paid < o.amount ? 'partial' : o.bankDate <= o.dueDate ? 'done' : 'doneLate';
-        o.overdueDays = o.status === 'done' ? 0 : workdaysBetween(o.dueDate, o.status === 'doneLate' ? o.bankDate : TODAY);
+        // itemise the earlier payment with ITS OWN date before anything changes
+        o.receipts = receiptsOf(o).slice(); o.receipts.push({ reference, amount, date: day });
+        settle(o);
         log('confirm', String(amount), o.id, reference);
         closeDrawer(); resetCache(); toast(t('actionLogged')); rerender();
       };

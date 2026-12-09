@@ -1,6 +1,6 @@
 import { saveLocal } from './local-records.js';
 // Session state, role-based scope and derived metrics.
-import { REGIONS, SOCIETIES, GROUPS, MEMBERS, AGG, OBLIGATIONS, BANK, REGISTERS, EXPENSES, AUDIT, MONTHS, TODAY, byId, workdaysBetween, isProblem } from './data.js';
+import { REGIONS, SOCIETIES, GROUPS, MEMBERS, AGG, OBLIGATIONS, BANK, REGISTERS, EXPENSES, AUDIT, MONTHS, YEAR, TODAY, byId, workdaysBetween, isProblem } from './data.js';
 import { getLang } from './i18n.js';
 import { AUTH } from './config.js';
 
@@ -105,7 +105,7 @@ export function metrics() {
     const { charged, received } = series();
     const ch = charged.reduce((a, b) => a + b, 0), rc = received.reduce((a, b) => a + b, 0);
     const debt = totalDebt();
-    const obs = obligations().filter((o) => o.dueDate < TODAY);
+    const obs = obligations().filter((o) => o.dueDate < TODAY && o.status !== 'voided');
     const onTime = obs.filter((o) => o.status === 'done').length;
     const overdue = obligations().filter(isProblem);
     const overdueSum = overdue.reduce((s, o) => s + (o.amount - o.paid), 0);
@@ -113,7 +113,7 @@ export function metrics() {
     const regOk = regs.filter((r) => r.submitted && r.submitted <= r.due).length;
     const ex = expenses(); const exDoc = ex.filter((e) => e.doc).reduce((s, e) => s + e.amount, 0); const exAll = ex.reduce((s, e) => s + e.amount, 0);
     // the same indicators as they stood at the end of the previous month, for the change badges
-    const L = received.length - 1, cut = new Date(TODAY.getFullYear(), L, 1);
+    const L = received.length - 1, cut = new Date(YEAR, L, 1);
     const pch = ch - charged[L], prc = rc - received[L];
     const pobs = obs.filter((o) => o.dueDate < cut);
     const pover = obligations().filter((o) => o.dueDate < cut && (['overdue', 'partial', 'unconfirmed'].includes(o.status) || (o.status === 'doneLate' && o.bankDate >= cut)));
@@ -141,7 +141,7 @@ export function ranking() {
       : societies().map((s) => ({ id: s.id, name: s.name, socs: [s.id] }));
     return units.map((u) => {
       let ch = 0, rc = 0; u.socs.forEach((sid) => { const a = AGG[sid]; ch += a.charged.reduce((x, y) => x + y, 0); rc += a.received.reduce((x, y) => x + y, 0); });
-      const obs = OBLIGATIONS.filter((o) => (u.socs.includes(o.from) || o.from === u.id) && o.dueDate < TODAY);
+      const obs = OBLIGATIONS.filter((o) => (u.socs.includes(o.from) || o.from === u.id) && o.dueDate < TODAY && o.status !== 'voided');
       const ok = obs.filter((o) => o.status === 'done').length;
       return { ...u, collect: rc / (ch || 1), timely: ok / (obs.length || 1), rc };
     }).sort((a, b) => b.timely + b.collect - (a.timely + a.collect));

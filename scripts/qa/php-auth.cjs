@@ -72,6 +72,27 @@ const sql = (q) => execFileSync(MYSQL, ['-ufn', '-pfnpass', '-h127.0.0.1', '-P33
     await p.fill('#holAdd [name=d]', '2026-12-28'); await p.click('#holAdd button'); await p.waitForTimeout(2500); await p.waitForSelector('#holAdd');
     ok((await p.locator('.card', { hasText: '28.12.2026' }).count()) > 0 && sql("SELECT doc FROM fn_state WHERE part = 'holidays'").includes('2026-12-28'), 'holiday saved in MySQL and shown after reload');
     ok(sql("SELECT kind FROM fn_audit WHERE kind LIKE 'data.%'").includes('data.holidays'), 'data change written to the audit log');
+    // server hardening
+    const api = (path, body) => p.evaluate((x) => fetch('/api' + x.path, x.body ? { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-FN': '1' }, body: JSON.stringify(x.body) } : {}).then(async (r) => ({ s: r.status, j: await r.json().catch(() => null) })), { path, body });
+    const h = await api('/health'); ok(h.s === 200 && h.j.ok === true, 'health check goes through the database');
+    const v = await api('/admin/audit/verify'); ok(v.s === 200 && v.j.ok === true && v.j.checked > 3, 'audit chain verifies');
+    const uid = sql("SELECT id FROM fn_users WHERE email = 'acc@nazorat.test'").trim();
+    ok((await api(`/admin/users/${uid}/active`, {})).s === 422 && sql(`SELECT active FROM fn_users WHERE id = ${uid}`).trim() === '1', 'missing "active" flag refused, account untouched');
+    ok((await api(`/admin/users/${uid}/active`, { active: 'false' })).s === 422, 'textual flag refused');
+    ok((await api(`/admin/users/${uid}/reset`, { mfa: 'yes' })).s === 422, 'textual 2FA-reset flag refused');
+    ok((await api('/state', { part: 'holidays', doc: '{}', base: '1' })).s === 422, 'non-integer version refused');
+    sql("INSERT INTO fn_users (email, full_name, role, pw_hash) VALUES ('admin2@nazorat.test', 'Ikkinchi admin', 'admin', 'x')");
+    const a2 = sql("SELECT id FROM fn_users WHERE email = 'admin2@nazorat.test'").trim();
+    ok((await api(`/admin/users/${a2}/active`, { active: false })).s === 200, 'second administrator can be switched off');
+    sql(`UPDATE fn_users SET active = 1 WHERE id = ${a2}`);
+    sql("UPDATE fn_users SET active = 0 WHERE email = 'admin@nazorat.test'");
+    ok(sql(`SELECT COUNT(*) FROM fn_users WHERE role = 'admin' AND active = 1`).trim() === '1', 'setup for last-admin check');
+    sql("UPDATE fn_users SET active = 1 WHERE email = 'admin@nazorat.test'");
+    sql(`DELETE FROM fn_users WHERE id = ${a2}`);
+    const kind2 = sql('SELECT kind FROM fn_audit WHERE id = 2').trim();
+    sql("UPDATE fn_audit SET kind = 'tampered' WHERE id = 2");
+    const v2 = await api('/admin/audit/verify'); ok(v2.j && v2.j.ok === false && v2.j.first_bad === 2, 'tampered journal entry detected');
+    sql(`UPDATE fn_audit SET kind = '${kind2}' WHERE id = 2`);
     ok(+sql('SELECT COUNT(*) FROM fn_state_history').trim() >= 1, 'replaced versions kept in history');
     await p.fill('#accNew [name=full_name]', 'Dup'); await p.fill('#accNew [name=email]', 'acc@nazorat.test'); await p.selectOption('#accNew [name=role]', 'head'); await p.click('#accNew [type=submit]');
     await p.waitForSelector('.toast'); ok((await p.locator('.toast').last().innerText()).includes('уже есть'), 'duplicate e-mail refused');
