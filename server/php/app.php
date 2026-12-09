@@ -9,8 +9,7 @@
 // Every state-changing request needs the X-FN header (a cross-site page cannot send it without CORS, which we never allow).
 declare(strict_types=1);
 
-const FN_SCHEMA = 3;
-const STATE_MAX = 8000000;   // bytes of one saved part of the working data
+const FN_SCHEMA = 4;
 const IDLE = 1800;            // 30 min without requests ends the session
 const ABSOLUTE = 43200;       // 12 h at most
 const PW_STAGE = 600;         // 10 min to finish 2FA after the password
@@ -25,7 +24,7 @@ header('Cache-Control: no-store');
 header('X-Content-Type-Options: nosniff');
 
 function out(int $code, $data = null): never { http_response_code($code); echo json_encode($data ?? new stdClass(), JSON_UNESCAPED_UNICODE); exit; }
-function fail(int $code, string $err): never { out($code, ['error' => $err]); }
+function fail(int $code, string $err, array $extra = []): never { out($code, ['error' => $err] + $extra); }
 
 function db(): PDO {
   static $pdo = null; global $CFG;
@@ -63,6 +62,15 @@ function migrate(PDO $pdo): void {
   $pdo->exec("CREATE TABLE IF NOT EXISTS fn_audit (
     id BIGINT AUTO_INCREMENT PRIMARY KEY, at DATETIME(6) NOT NULL, user_id INT NULL, kind VARCHAR(40) NOT NULL,
     object VARCHAR(190) NULL, basis VARCHAR(255) NULL, ip VARCHAR(45) NULL, prev_hash CHAR(64) NULL, hash CHAR(64) NOT NULL) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+  // one row per record: org/org2/grp/owner say whose it is, so reads and writes are checked per organisation
+  $pdo->exec("CREATE TABLE IF NOT EXISTS fn_rows (tbl VARCHAR(20) NOT NULL, id VARCHAR(100) NOT NULL, org VARCHAR(40) NOT NULL DEFAULT '', org2 VARCHAR(40) NOT NULL DEFAULT '',
+    grp VARCHAR(40) NOT NULL DEFAULT '', owner VARCHAR(60) NOT NULL DEFAULT '', ver INT NOT NULL, doc MEDIUMTEXT NOT NULL, updated_at DATETIME NOT NULL, updated_by INT NULL,
+    PRIMARY KEY (tbl, id), INDEX (org), INDEX (org2)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+  $pdo->exec("CREATE TABLE IF NOT EXISTS fn_rows_hist (id BIGINT AUTO_INCREMENT PRIMARY KEY, tbl VARCHAR(20) NOT NULL, rid VARCHAR(100) NOT NULL, ver INT NOT NULL,
+    doc MEDIUMTEXT NOT NULL, saved_at DATETIME NOT NULL, saved_by INT NULL, INDEX (tbl, rid)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+  $pdo->exec("CREATE TABLE IF NOT EXISTS fn_events (id BIGINT AUTO_INCREMENT PRIMARY KEY, at DATETIME NOT NULL, user_id INT NULL, label VARCHAR(200) NOT NULL,
+    scope VARCHAR(40) NOT NULL, kind VARCHAR(20) NOT NULL, text VARCHAR(500) NOT NULL, obj VARCHAR(100) NOT NULL, basis VARCHAR(500) NOT NULL, INDEX (scope)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+  $pdo->exec("INSERT IGNORE INTO fn_meta (k, v) VALUES ('dataset', 'demo')");
   $pdo->exec("INSERT INTO fn_meta (k, v) VALUES ('schema', '" . FN_SCHEMA . "') ON DUPLICATE KEY UPDATE v = VALUES(v)");
 }
 
@@ -159,6 +167,96 @@ function public_user(array $u): array {
           'has_2fa' => $u['totp'] !== null, 'last_login' => $u['last_login']];
 }
 
+/* ---------- who may see and change which record ---------- */
+const WRITERS = ['head', 'fin', 'region', 'chair', 'acc'];   // the auditor, support groups and the administrator only read
+// numeric fields per table: rendered by the browser as numbers, so they must BE numbers (no markup can hide in them)
+const TABLES = [
+  'members' => ['paid', 'due', 'startM', 'startYear', 'startMonth', 'ph', 'payrollCredit'],
+  'bank' => ['amount', 'month'],
+  'obligations' => ['amount', 'paid', 'pct', 'month', 'overdueDays', 'base', 'originalAmount', 'createdById'],
+  'allocations' => ['amount', 'month', 'pct'],
+  'closings' => ['month', 'control', 'year'],
+  'districtContacts' => [],
+  'agg' => ['year'],
+];
+const ORG_RE = '/^(R\d{1,3}(-S\d{1,3}(-G\d{1,3})?)?)?$/';
+function dataset(): string { return (string)(q("SELECT v FROM fn_meta WHERE k = 'dataset'")->fetchColumn() ?: 'demo'); }
+/** [type, id] of the signed-in person's organisation. */
+function scope_type(array $s): array {
+  if (!empty($s['scope_group'])) return ['group', $s['scope_group']];
+  $o = (string)$s['scope_org'];
+  if ($o === '' || $o === 'CENTER') return ['republic', ''];
+  return [preg_match('/^R\d+$/', $o) ? 'region' : 'society', $o];
+}
+function scope_id(array $s): string { return scope_type($s)[1]; }
+/** The organisation $org is the person's own, or one under it (a region covers its societies and their groups). */
+function covers(array $s, string $org): bool {
+  if ($org === '') return false;
+  [$t, $id] = scope_type($s);
+  return $t === 'republic' || $org === $id || str_starts_with($org, $id . '-');
+}
+function sees_scope(array $s, string $scope): bool { [$t] = scope_type($s); return $t === 'republic' || covers($s, $scope); }
+/** Owner of a receipt nobody is assigned to yet: the role together with its organisation. */
+function owner_of(array $s): string { return $s['role'] . ':' . (scope_id($s) ?: 'republic'); }
+function can_read(array $s, array $r): bool {
+  return scope_type($s)[0] === 'republic' || covers($s, $r['org']) || covers($s, $r['org2']) || ($r['grp'] !== '' && covers($s, $r['grp']))
+    || ($r['org'] === '' && $r['owner'] !== '' && $r['owner'] === owner_of($s));
+}
+function row_meta(string $tbl, string $id, array $d): array {
+  $str = fn($k) => is_string($d[$k] ?? null) ? $d[$k] : '';
+  $m = ['org' => '', 'org2' => '', 'grp' => '', 'owner' => ''];
+  switch ($tbl) {
+    case 'members': $m['org'] = $str('society'); $m['grp'] = $str('group'); break;
+    case 'bank': $m['org'] = $str('society') ?: $str('region'); if ($m['org'] === '') $m['owner'] = substr($str('importedBy'), 0, 60); break;
+    case 'obligations': $m['org'] = $str('from'); $m['org2'] = $str('to'); break;
+    case 'allocations': $m['org'] = $str('society') ?: $str('region'); break;
+    case 'closings': $m['org'] = $str('society'); break;
+    default: $m['org'] = $id; // districtContacts and agg are keyed by the organisation itself
+  }
+  return $m;
+}
+/** Shape check of one record: '' when fine, else the reason. */
+function check_row(string $tbl, string $id, $d): string {
+  if (!is_array($d) || array_is_list($d)) return 'not_object';
+  if ($tbl === 'agg') {
+    foreach (['charged', 'received'] as $k) { $a = $d[$k] ?? null; if (!is_array($a) || count($a) > 12) return $k; foreach ($a as $x) if (!is_int($x) && !is_float($x)) return $k; }
+  } elseif (!is_string($d['id'] ?? null) || ($id !== $d['id'] && $id !== $d['id'] . ':duplicate')) return 'id';
+  foreach (TABLES[$tbl] as $k) if (array_key_exists($k, $d) && $d[$k] !== null && !is_int($d[$k]) && !is_float($d[$k])) return $k;
+  foreach (['rule' => '/^R-\d{1,2}\.\d{1,2}$/', 'status' => '/^[A-Za-z]{1,20}$/', 'kind' => '/^[A-Za-z]{1,20}$/'] as $k => $re)
+    if (array_key_exists($k, $d) && $d[$k] !== null && (!is_string($d[$k]) || !preg_match($re, $d[$k]))) return $k;
+  $m = row_meta($tbl, $id, $d);
+  if (!preg_match(ORG_RE, $m['org']) || !preg_match(ORG_RE, $m['grp']) || ($m['org2'] !== 'CENTER' && !preg_match(ORG_RE, $m['org2']))) return 'org';
+  if (in_array($tbl, ['members', 'closings', 'districtContacts', 'agg', 'obligations', 'allocations'], true) && $m['org'] === '') return 'org';
+  return '';
+}
+/** '' when the person may store this version of the record, else the reason. $old/$prev: the stored row and its document. */
+function may_write(array $s, string $tbl, array $m, array $d, ?array $prev, ?array $old, bool $live): string {
+  $role = $s['role'];
+  if ($tbl === 'closings' && !in_array($role, ['head', 'fin', 'region', 'chair'], true)) return 'role';
+  $own = fn($x) => covers($s, $x['org']) || ($x['org'] === '' && $x['owner'] !== '' && $x['owner'] === owner_of($s)) || ($tbl === 'obligations' && covers($s, $x['org2']));
+  if (!$own($m) || ($old && !$own($old))) return 'scope';
+  if ($tbl === 'obligations') {
+    $p = $prev ?? [];
+    $rc = fn($x) => json_encode(array_values(is_array($x['receipts'] ?? null) ? $x['receipts'] : []));
+    // a bank confirmation is entered by the RECEIVING side (or the central office), never by the payer or by whoever issued the order
+    if ($rc($d) !== $rc($p)) {
+      if (!in_array($role, ['head', 'fin', 'region'], true)) return 'confirm_role';
+      [$t, $sid] = scope_type($s);
+      if ($t === 'region' && ($m['org2'] !== $sid || $m['org'] === $sid)) return 'confirm_side';
+      if (isset($d['createdById']) && (int)$d['createdById'] === (int)$s['id']) return 'separation';
+    }
+    if (($d['orderNo'] ?? null) !== ($p['orderNo'] ?? null) && !covers($s, $m['org'])) return 'order_side';
+    // the paid amount is the sum of the confirmations in force; it cannot be typed in
+    if (is_array($d['receipts'] ?? null)) {
+      $sum = 0.0; foreach ($d['receipts'] as $x) if (is_array($x) && empty($x['reversed'])) { if (!is_int($x['amount'] ?? null) && !is_float($x['amount'] ?? null)) return 'receipt'; $sum += $x['amount']; }
+      if (abs($sum - (float)($d['paid'] ?? 0)) > 0.005) return 'paid';
+    } elseif ($prev !== null ? abs((float)($d['paid'] ?? 0) - (float)($p['paid'] ?? 0)) > 0.005
+      // a new obligation starts unpaid; only the sample's own starting rows (OB-…) arrive already paid
+      : ((float)($d['paid'] ?? 0) > 0 && ($live || !preg_match('/^OB-/', (string)$d['id'])))) return 'paid';
+  }
+  return '';
+}
+
 /** Validate an account form; returns the columns to store. */
 function account_fields(array $b): array {
   $name = trim((string)($b['full_name'] ?? '')); $email = strtolower(trim((string)($b['email'] ?? '')));
@@ -178,7 +276,7 @@ if ($method !== 'GET' && ($_SERVER['HTTP_X_FN'] ?? '') !== '1') fail(403, 'bad_r
 $host = $_SERVER['HTTP_HOST'] ?? '';
 $scheme = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') ? 'https' : 'http'; // the site itself forces https; plain http is the local test server
 if (isset($_SERVER['HTTP_ORIGIN']) && $_SERVER['HTTP_ORIGIN'] !== $scheme . '://' . $host) fail(403, 'bad_origin');
-$raw = file_get_contents('php://input', false, null, 0, $path === '/state' ? 2 * STATE_MAX + 4096 : 20000) ?: '';
+$raw = file_get_contents('php://input', false, null, 0, $path === '/rows' ? 12000000 : ($path === '/state' ? 300000 : 20000)) ?: '';
 $body = $raw !== '' ? json_decode($raw, true) : [];
 if (!is_array($body)) fail(400, 'bad_json');
 
@@ -274,37 +372,92 @@ try {
     out(200, ['ok' => true]);
   }
 
-  /* ---------- working data (shared by all signed-in people) ---------- */
+  /* ---------- working data: one row per record, each checked against the person's organisation ---------- */
   if ($method === 'GET' && $path === '/state') {
-    need('full');
-    // version and documents read together, under the same lock the writers take: they always match
-    $d = tx(function () {
+    $s = need('full');
+    $d = tx(function () use ($s) {
+      // the holiday calendar is one document, shared by everyone
       $v = (int)q("SELECT v FROM fn_meta WHERE k = 'state_version' LOCK IN SHARE MODE")->fetchColumn();
-      $parts = []; foreach (q('SELECT part, doc FROM fn_state')->fetchAll() as $r) $parts[$r['part']] = $r['doc'];
-      return ['version' => $v, 'records' => $parts['records'] ?? null, 'holidays' => $parts['holidays'] ?? null];
+      $hol = q("SELECT doc FROM fn_state WHERE part = 'holidays'")->fetchColumn();
+      $rows = [];
+      foreach (q('SELECT tbl, id, org, org2, grp, owner, ver, doc FROM fn_rows')->fetchAll() as $r) {
+        if (!can_read($s, $r)) continue; // what is not yours never leaves the server
+        $rows[$r['tbl']][] = ['id' => $r['id'], 'ver' => (int)$r['ver'], 'doc' => $r['doc']];
+      }
+      $events = [];
+      foreach (q('SELECT e.at, e.scope, e.kind, e.text, e.obj, e.basis, e.label FROM fn_events e ORDER BY e.id DESC LIMIT 20000')->fetchAll() as $e) {
+        if (!sees_scope($s, $e['scope'])) continue;
+        $events[] = ['at' => $e['at'], 'user' => $e['label'], 'kind' => $e['kind'], 'text' => $e['text'], 'obj' => $e['obj'], 'basis' => $e['basis']];
+        if (count($events) >= 5000) break;
+      }
+      return ['dataset' => dataset(), 'version' => $v, 'holidays' => $hol === false ? null : $hol, 'rows' => (object)$rows, 'events' => $events];
     });
     out(200, $d);
   }
-  if ($method === 'POST' && $path === '/state') {
+  if ($method === 'POST' && $path === '/rows') {
     $s = need('full');
-    // people who enter or approve data; the auditor and support-group heads only read
-    if (!in_array($s['role'], ['head', 'fin', 'region', 'chair', 'acc', 'admin'], true)) fail(403, 'forbidden');
-    $part = (string)($body['part'] ?? ''); $doc = $body['doc'] ?? null; $base = $body['base'] ?? null;
-    if (!is_int($base) || $base < 0) fail(422, 'bad_request');
-    if (!in_array($part, ['records', 'holidays'], true) || !is_string($doc) || strlen($doc) > STATE_MAX || !is_array(json_decode($doc, true))) fail(422, 'bad_request');
-    if ($part === 'holidays' && $s['role'] !== 'admin') fail(403, 'forbidden');
+    $role = $s['role'];
+    if (!in_array($role, WRITERS, true)) fail(403, 'forbidden');
+    $in = $body['rows'] ?? null; $evs = $body['events'] ?? [];
+    if (!is_array($in) || !array_is_list($in) || count($in) > 2500 || !is_array($evs) || !array_is_list($evs) || count($evs) > 200) fail(422, 'bad_request');
     $note = mb_substr(trim((string)($body['note'] ?? '')), 0, 250);
-    $v = tx(function () use ($s, $part, $doc, $base, $note) {
+    $clean = [];
+    foreach ($in as $i => $r) {
+      if (!is_array($r) || !is_string($r['tbl'] ?? null) || !is_string($r['id'] ?? null) || !is_int($r['base'] ?? null) || !is_string($r['doc'] ?? null)) fail(422, 'bad_request', ['row' => $i]);
+      if (!isset(TABLES[$r['tbl']]) || !preg_match('/^[A-Za-z0-9_.:~-]{1,100}$/', $r['id']) || strlen($r['doc']) > 65000) fail(422, 'bad_row', ['row' => $i]);
+      $doc = json_decode($r['doc'], true);
+      $err = check_row($r['tbl'], $r['id'], $doc);
+      if ($err) fail(422, 'bad_row', ['row' => $i, 'id' => $r['id'], 'why' => $err]);
+      $clean[] = ['tbl' => $r['tbl'], 'id' => $r['id'], 'base' => $r['base'], 'doc' => $r['doc'], 'd' => $doc, 'm' => row_meta($r['tbl'], $r['id'], $doc)];
+    }
+    foreach ($evs as $e) if (!is_array($e) || !is_string($e['kind'] ?? null) || !preg_match('/^[a-z]{2,20}$/', $e['kind'])) fail(422, 'bad_request');
+    $res = tx(function () use ($s, $clean, $evs, $note) {
       $me = lock_user((int)$s['id']);
       if (!$me['active'] || (int)$me['cred_ver'] !== (int)$s['s_ver']) return null; // switched off or reset meanwhile
+      $live = dataset() === 'live';
+      $vers = []; $stale = [];
+      foreach ($clean as $r) {
+        $old = q('SELECT org, org2, grp, owner, ver, doc FROM fn_rows WHERE tbl = ? AND id = ? FOR UPDATE', [$r['tbl'], $r['id']])->fetch();
+        if ((int)($old['ver'] ?? 0) !== $r['base']) { $stale[] = $r['tbl'] . ':' . $r['id']; continue; }
+        // the writer must own the record as it was AND as it will be: nobody moves a record into or out of another organisation
+        $why = may_write($s, $r['tbl'], $r['m'], $r['d'], $old ? json_decode($old['doc'], true) : null, $old ?: null, $live);
+        if ($why) fail(403, 'forbidden_row', ['id' => $r['id'], 'why' => $why]);
+        if ($old) q('INSERT INTO fn_rows_hist (tbl, rid, ver, doc, saved_at, saved_by) VALUES (?,?,?,?,?,?)', [$r['tbl'], $r['id'], $old['ver'], $old['doc'], now(), $s['id']]);
+        $v = (int)($old['ver'] ?? 0) + 1;
+        q('INSERT INTO fn_rows (tbl, id, org, org2, grp, owner, ver, doc, updated_at, updated_by) VALUES (?,?,?,?,?,?,?,?,?,?)
+           ON DUPLICATE KEY UPDATE org = VALUES(org), org2 = VALUES(org2), grp = VALUES(grp), owner = VALUES(owner), ver = VALUES(ver), doc = VALUES(doc), updated_at = VALUES(updated_at), updated_by = VALUES(updated_by)',
+          [$r['tbl'], $r['id'], $r['m']['org'], $r['m']['org2'], $r['m']['grp'], $r['m']['owner'], $v, $r['doc'], now(), $s['id']]);
+        $vers[$r['tbl'] . ':' . $r['id']] = $v;
+      }
+      if ($stale) return ['stale' => $stale];
+      // the business journal: time, person and organisation are stamped here, never taken from the browser
+      $label = $s['full_name'] . ' (' . $s['role'] . ')';
+      foreach ($evs as $e) q('INSERT INTO fn_events (at, user_id, label, scope, kind, text, obj, basis) VALUES (?,?,?,?,?,?,?,?)',
+        [gmdate('Y-m-d H:i:s'), $s['id'], $label, scope_id($s), $e['kind'], mb_substr((string)($e['text'] ?? ''), 0, 500), mb_substr((string)($e['obj'] ?? ''), 0, 100), mb_substr((string)($e['basis'] ?? ''), 0, 500)]);
+      audit((int)$s['id'], 'data.rows', count($clean) . ' / ' . count($evs), $note !== '' ? $note : null);
+      return ['vers' => $vers];
+    });
+    if ($res === null) fail(401, 'no_session');
+    if (isset($res['stale'])) out(409, ['error' => 'conflict', 'rows' => $res['stale']]);
+    out(200, ['vers' => (object)$res['vers']]);
+  }
+  if ($method === 'POST' && $path === '/state') {
+    // the holiday calendar: administrator only, one document with a version
+    $s = need('full');
+    if ($s['role'] !== 'admin') fail(403, 'forbidden');
+    $doc = $body['doc'] ?? null; $base = $body['base'] ?? null;
+    if (($body['part'] ?? '') !== 'holidays' || !is_int($base) || $base < 0 || !is_string($doc) || strlen($doc) > 200000 || !is_array(json_decode($doc, true))) fail(422, 'bad_request');
+    $note = mb_substr(trim((string)($body['note'] ?? '')), 0, 250);
+    $v = tx(function () use ($s, $doc, $base, $note) {
+      $me = lock_user((int)$s['id']);
+      if (!$me['active'] || (int)$me['cred_ver'] !== (int)$s['s_ver']) return null;
       $v = (int)q("SELECT v FROM fn_meta WHERE k = 'state_version' FOR UPDATE")->fetchColumn();
-      if ($base !== $v) return -$v - 1; // someone saved in between: the caller must reload first
-      q('INSERT INTO fn_state_history (part, version, doc, saved_at, saved_by) SELECT part, ?, doc, updated_at, updated_by FROM fn_state WHERE part = ?', [$v, $part]);
-      q('INSERT INTO fn_state (part, doc, updated_at, updated_by) VALUES (?,?,?,?) ON DUPLICATE KEY UPDATE doc = VALUES(doc), updated_at = VALUES(updated_at), updated_by = VALUES(updated_by)', [$part, $doc, now(), $s['id']]);
+      if ($base !== $v) return -$v - 1;
+      q("INSERT INTO fn_state_history (part, version, doc, saved_at, saved_by) SELECT part, ?, doc, updated_at, updated_by FROM fn_state WHERE part = 'holidays'", [$v]);
+      q("INSERT INTO fn_state (part, doc, updated_at, updated_by) VALUES ('holidays',?,?,?) ON DUPLICATE KEY UPDATE doc = VALUES(doc), updated_at = VALUES(updated_at), updated_by = VALUES(updated_by)", [$doc, now(), $s['id']]);
       q("UPDATE fn_meta SET v = ? WHERE k = 'state_version'", [(string)($v + 1)]);
-      // history is kept for the last 200 saves of each part: enough to see and undo any overwrite, bounded on shared hosting
-      q('DELETE FROM fn_state_history WHERE part = ? AND id < (SELECT m FROM (SELECT MIN(id) m FROM (SELECT id FROM fn_state_history WHERE part = ? ORDER BY id DESC LIMIT 200) a) b)', [$part, $part]);
-      audit((int)$s['id'], 'data.' . $part, $s['email'], $note !== '' ? $note : null);
+      q("DELETE FROM fn_state_history WHERE part = 'holidays' AND id < (SELECT m FROM (SELECT MIN(id) m FROM (SELECT id FROM fn_state_history WHERE part = 'holidays' ORDER BY id DESC LIMIT 200) a) b)");
+      audit((int)$s['id'], 'data.holidays', $s['email'], $note !== '' ? $note : null);
       return $v + 1;
     });
     if ($v === null) fail(401, 'no_session');
@@ -345,6 +498,16 @@ try {
     $a = need('full');
     if ($a['role'] !== 'admin') fail(403, 'forbidden');
     if ($method === 'GET' && $path === '/admin/users') out(200, array_map('public_user', q('SELECT * FROM fn_users ORDER BY full_name')->fetchAll()));
+    if ($method === 'POST' && $path === '/admin/dataset') {
+      if (($body['mode'] ?? '') !== 'live' || ($body['confirm'] ?? '') !== 'LIVE') fail(422, 'bad_request');
+      tx(function () use ($a) {
+        if (q("SELECT v FROM fn_meta WHERE k = 'dataset' FOR UPDATE")->fetchColumn() === 'live') fail(409, 'already_live');
+        q('DELETE FROM fn_rows'); q('DELETE FROM fn_events');
+        q("UPDATE fn_meta SET v = 'live' WHERE k = 'dataset'");
+        audit((int)$a['id'], 'admin.dataset_live', 'live', 'Oʻquv maʼlumotlari oʻchirildi: ish rejimi');
+      });
+      out(200, ['ok' => true]);
+    }
     if ($method === 'GET' && $path === '/admin/audit/verify') {
       $prev = null; $n = 0; $bad = null;
       foreach (q('SELECT id, at, user_id, kind, object, basis, ip, prev_hash, hash FROM fn_audit ORDER BY id')->fetchAll() as $r) {

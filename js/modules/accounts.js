@@ -3,7 +3,7 @@
 import { t } from '../i18n.js';
 import { esc, card, toast, drawer, closeDrawer, icon } from '../ui.js';
 import { ROLES, orgName } from '../store.js';
-import { REGIONS, SOCIETIES, GROUPS } from '../data.js';
+import { REGIONS, SOCIETIES, GROUPS, LIVE } from '../data.js';
 
 const KIND = { head: 'republic', fin: 'republic', auditor: 'republic', admin: 'republic', region: 'region', chair: 'society', acc: 'society', group: 'group' };
 const roleName = (id) => t((ROLES.find((r) => r.id === id) || {}).key || id);
@@ -35,7 +35,17 @@ export async function mount(box) {
         <button class="btn primary" type="submit">${icon('plus', 15)}<span>${esc(t('acc_create'))}</span></button>
       </form>
       <div class="note">${icon('lock', 16)}<span>${esc(t('acc_note'))}</span></div>
-      <p><button class="btn ghost sm" type="button" data-acc="journal">${esc(t('acc_journal'))}</button></p>`);
+      <p><button class="btn ghost sm" type="button" data-acc="journal">${esc(t('acc_journal'))}</button></p>`)
+      + card(t('ds_title'), LIVE ? `<p><span class="pill ok"><i></i>${esc(t('ds_live'))}</span></p>` : `<p>${esc(t('ds_demo'))}</p>
+        <form id="goLive" class="acc-form" autocomplete="off"><label class="field"><span>${esc(t('ds_type', { w: t('ds_word') }))}</span><input name="w" required spellcheck="false"></label>
+        <button class="btn danger" type="submit">${esc(t('ds_go'))}</button></form>`);
+    const gl = box.querySelector('#goLive');
+    if (gl) gl.onsubmit = async (e) => {
+      e.preventDefault();
+      if (gl.elements.w.value.trim().toUpperCase() !== t('ds_word').toUpperCase()) { gl.elements.w.focus(); return; }
+      gl.querySelector('button').disabled = true;
+      try { await api.goLive(); toast(t('ds_done')); setTimeout(() => location.reload(), 1500); } catch (err) { gl.querySelector('button').disabled = false; toast(t('err_server'), 'bad'); }
+    };
     const f = box.querySelector('#accNew');
     const syncScope = () => { const kind = KIND[f.elements.role.value]; const wrap = box.querySelector('#accScope');
       wrap.hidden = kind === 'republic'; f.elements.scope.innerHTML = kind === 'republic' ? '<option value=""></option>' : scopeOptions(kind); };

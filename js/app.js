@@ -315,6 +315,7 @@ try { if (sessionStorage.getItem('fn.idle')) { sessionStorage.removeItem('fn.idl
 try { if (sessionStorage.getItem('fn.reset')) { sessionStorage.removeItem('fn.reset'); toast(t('resetDone')); } } catch (e) { /* ignore */ }
 document.addEventListener('fn-storage', (e) => {
   if (e.detail === 'conflict') { toast(t('dataConflict'), 'warn'); setTimeout(() => location.reload(), 4000); }
+  else if (e.detail === 'rejected') { toast(t('dataRejected'), 'bad'); setTimeout(() => location.reload(), 4000); }
   else toast(t(e.detail === 'server' ? 'saveFailed' : 'storageFull'), 'bad');
 });
 // segment indicators are measured in px — re-measure once Poppins has loaded

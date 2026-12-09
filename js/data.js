@@ -46,6 +46,8 @@ const MOVABLE = ['2026-03-20', '2026-05-27', '2026-05-28', '2026-05-29', '2026-0
 // Not announced yet: astronomical estimates, to be confirmed by the Muslim Board / decree and corrected in Settings.
 export const PROVISIONAL = ['2027-03-09', '2027-05-16'];
 import { STATE, saveServer } from './server-state.js';
+/** Real work: the administrator switched the site from the sample data to the organisation's own records. */
+export const LIVE = !!(STATE && STATE.dataset === 'live');
 import { AUTH } from './config.js';
 const ADMIN_KEY = 'fn.holidays';
 /** Holidays entered or removed by the administrator: { add: [iso], remove: [iso] } */
@@ -411,4 +413,11 @@ for (let i = 0; i < 60; i++) {
   AUDIT.push({ at: new Date(YEAR, TODAY.getMonth(), TODAY.getDate() - 1 - Math.floor(i / 3), int(8, 18), int(0, 59)), user: pick(USERS), kind: k, text: t,
     obj: k === 'member' ? pick(BASE_MEMBERS).id : k === 'confirm' || k === 'order' ? `OB-${String(int(1, 1200)).padStart(5, '0')}` : s.id,
     basis: k === 'confirm' ? `TXN${int(60000000, 60000300)}` : k === 'member' ? 'Ariza №' + int(10, 99) : '—', ip: `10.12.${int(1, 40)}.${int(2, 250)}` });
+}
+
+// In real work nothing is generated: the structure (regions, societies, groups) stays, every record comes from the server.
+if (LIVE) {
+  for (const a of [MEMBERS, BANK, OBLIGATIONS, REGISTERS, EXPENSES, AUDIT]) a.length = 0;
+  for (const id of Object.keys(AGG)) AGG[id] = { charged: Array(MONTHS).fill(0), received: Array(MONTHS).fill(0) };
+  for (const g of GROUPS) g.head = '—';
 }

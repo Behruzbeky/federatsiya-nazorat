@@ -15,7 +15,7 @@ const sql = (q) => execFileSync(MYSQL, ['-ufn', '-pfnpass', '-h127.0.0.1', '-P33
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fnphp-')); const TOKEN = crypto.randomBytes(24).toString('hex'), AUDIT = crypto.randomBytes(32).toString('hex');
   fs.copyFileSync(path.join(ROOT, 'server/php/app.php'), path.join(dir, 'app.php'));
   fs.writeFileSync(path.join(dir, 'config.php'), `<?php return ['db_host' => '127.0.0.1;port=3307', 'db_name' => 'fn_test', 'db_user' => 'fn', 'db_pass' => 'fnpass', 'totp_key' => '${crypto.randomBytes(32).toString('base64')}', 'audit_key' => '${AUDIT}', 'setup_token' => '${TOKEN}'];`);
-  sql('DROP TABLE IF EXISTS fn_sessions, fn_attempts, fn_audit, fn_users, fn_meta');
+  sql('DROP TABLE IF EXISTS fn_sessions, fn_attempts, fn_audit, fn_users, fn_meta, fn_state, fn_state_history, fn_rows, fn_rows_hist, fn_events');
   const srv = spawn(PHP, ['-S', `localhost:${PORT}`, '-t', ROOT, path.join(__dirname, 'php-router.php')], { env: { ...process.env, FN_APP_DIR: dir }, stdio: ['ignore', 'ignore', 'pipe'] });
   let phpErr = ''; srv.stderr.on('data', (d) => { const s = String(d); if (/Fatal|Warning|Notice|Deprecated|fn api/.test(s)) phpErr += s; });
   await new Promise((r) => setTimeout(r, 900));
@@ -93,7 +93,17 @@ const sql = (q) => execFileSync(MYSQL, ['-ufn', '-pfnpass', '-h127.0.0.1', '-P33
     sql("UPDATE fn_audit SET kind = 'tampered' WHERE id = 2");
     const v2 = await api('/admin/audit/verify'); ok(v2.j && v2.j.ok === false && v2.j.first_bad === 2, 'tampered journal entry detected');
     sql(`UPDATE fn_audit SET kind = '${kind2}' WHERE id = 2`);
-    ok(+sql('SELECT COUNT(*) FROM fn_state_history').trim() >= 1, 'replaced versions kept in history');
+    // switching to real work: the sample records are deleted, the site opens empty and without errors
+    sql("INSERT INTO fn_rows (tbl, id, org, ver, doc, updated_at) VALUES ('closings', 'C-demo', 'R01-S1', 1, '{}', NOW())");
+    await p.evaluate(() => { location.hash = '#/settings'; }); await p.waitForSelector('#goLive');
+    await p.fill('#goLive [name=w]', 'нет'); await p.click('#goLive button'); await p.waitForTimeout(500);
+    ok(sql("SELECT v FROM fn_meta WHERE k = 'dataset'").trim() === 'demo', 'wrong confirmation word: nothing happens');
+    await p.fill('#goLive [name=w]', 'РАБОТА'); await Promise.all([p.waitForEvent('load'), p.click('#goLive button')]); await p.waitForSelector('.page');
+    ok(sql("SELECT v FROM fn_meta WHERE k = 'dataset'").trim() === 'live' && sql('SELECT COUNT(*) FROM fn_rows').trim() === '0', 'administrator switched to real work: sample records deleted');
+    await p.evaluate(() => { location.hash = '#/dashboard'; }); await p.waitForSelector('[data-k=active]');
+    ok((await p.locator('[data-k=active]').innerText()).trim() === '0', 'real work starts with no members');
+    ok((await api('/admin/dataset', { mode: 'live', confirm: 'LIVE' })).s === 409, 'the switch happens only once');
+    await p.evaluate(() => { location.hash = '#/settings'; }); await p.waitForSelector('#accNew [name=full_name]');
     await p.fill('#accNew [name=full_name]', 'Dup'); await p.fill('#accNew [name=email]', 'acc@nazorat.test'); await p.selectOption('#accNew [name=role]', 'head'); await p.click('#accNew [type=submit]');
     await p.waitForSelector('.toast'); ok((await p.locator('.toast').last().innerText()).includes('уже есть'), 'duplicate e-mail refused');
     ok((await p.locator('#accounts tbody tr').count()) === 2, 'list shows both accounts');
@@ -107,10 +117,33 @@ const sql = (q) => execFileSync(MYSQL, ['-ufn', '-pfnpass', '-h127.0.0.1', '-P33
     const ver = await p.evaluate(() => fetch('/api/state').then((r) => r.json()).then((d) => d.version));
     const st = (part, doc, base) => p.evaluate((a) => fetch('/api/state', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-FN': '1' }, body: JSON.stringify(a) }).then((r) => r.status), { part, doc, base });
     ok(await st('holidays', '{}', ver) === 403, 'accountant cannot change the holiday calendar');
-    ok(await st('records', '{"events":[]}', ver - 1) === 409, 'save on top of an old version refused (no lost updates)');
-    ok(await st('records', '{"members":[],"events":[]}', ver) === 200, 'accountant saves records');
+    // records: one row each, checked against the person's organisation (R10-S1)
+    const postRows = (body) => p.evaluate((a) => fetch('/api/rows', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-FN': '1' }, body: JSON.stringify(a) }).then(async (r) => ({ s: r.status, j: await r.json().catch(() => null) })), body);
+    const mem = (id, soc, extra = {}) => ({ tbl: 'members', id, doc: JSON.stringify({ id, society: soc, region: soc.split('-')[0], group: soc + '-G1', name: 'Test', doc: 'QA-' + id, joined: '2026-12-01T00:00:00.000Z', paid: 0, due: 1, status: 'active', ...extra }) });
+    let r1 = await postRows({ rows: [{ ...mem('M-qa1', 'R10-S1'), base: 0 }], events: [{ kind: 'member', text: 'Test', obj: 'M-qa1', basis: '—' }] });
+    ok(r1.s === 200 && r1.j.vers['members:M-qa1'] === 1, 'accountant saves a member of own society');
+    ok((await postRows({ rows: [{ ...mem('M-qa1', 'R10-S1'), base: 0 }], events: [] })).s === 409, 'save on top of an old version of the record refused');
+    ok((await postRows({ rows: [{ ...mem('M-qa1', 'R10-S1', { due: 2 }), base: 1 }], events: [] })).s === 200 && +sql("SELECT COUNT(*) FROM fn_rows_hist WHERE rid = 'M-qa1'").trim() === 1, 'replaced version of a record kept in history');
+    ok((await postRows({ rows: [{ ...mem('M-qa2', 'R01-S1'), base: 0 }], events: [] })).s === 403, 'member of another society refused');
+    ok((await postRows({ rows: [{ ...mem('M-qa1', 'R01-S1'), base: 2 }], events: [] })).s === 403, 'moving own record into another society refused');
+    ok((await postRows({ rows: [{ ...mem('M-qa3', 'R10-S1', { paid: '<b>1</b>' }), base: 0 }], events: [] })).s === 422, 'markup in a numeric field refused');
+    const ob = (extra) => ({ tbl: 'obligations', id: 'QA1-region', base: 0, doc: JSON.stringify({ id: 'QA1-region', from: 'R10-S1', to: 'R10', kind: 'society', rule: 'R-5.9', month: 0, amount: 100, paid: 0, status: 'pending', ...extra }) });
+    ok((await postRows({ rows: [ob({ paid: 100, receipts: [{ reference: 'X1', amount: 100, date: '2026-01-05' }] })], events: [] })).s === 403, 'payer cannot confirm its own transfer');
+    ok((await postRows({ rows: [ob({ paid: 100 })], events: [] })).s === 403, 'paid amount cannot be typed in without bank confirmations');
+    sql("INSERT INTO fn_rows (tbl, id, org, ver, doc, updated_at) VALUES ('members', 'M-other', 'R01-S1', 1, '{\"id\":\"M-other\"}', NOW())");
+    const mine = await p.evaluate(() => fetch('/api/state').then((r) => r.json()));
+    ok(mine.rows.members.some((m) => m.id === 'M-qa1') && !mine.rows.members.some((m) => m.id === 'M-other'), 'records of another society never reach the accountant');
+    ok(mine.events.some((e) => e.obj === 'M-qa1' && e.user.includes('Rahimova')), 'journal entry stamped by the server with the person');
     ok((await p.evaluate(() => fetch('/api/admin/users').then((r) => r.status))) === 403, 'admin API refused to the accountant');
+    // through the interface: a member added by the accountant is on the server after a reload
+    await p.evaluate(() => { location.hash = '#/members'; }); await p.waitForSelector('#mAdd'); await p.click('#mAdd');
+    await p.fill('#newMember [name=name]', 'Server Sinov Aʼzo'); await p.fill('#newMember [name=doc]', 'QA-777001'); await p.fill('#newMember [name=order]', '№1-B');
+    await p.click('#newMember button.primary'); await p.waitForTimeout(1500);
+    ok(sql("SELECT COUNT(*) FROM fn_rows WHERE tbl = 'members' AND doc LIKE '%QA-777001%' AND org = 'R10-S1'").trim() === '1', 'member added in the interface stored as its own row');
+    ok(sql("SELECT COUNT(*) FROM fn_events WHERE kind = 'member' AND label LIKE 'D. Rahimova%'").trim() !== '0', 'its journal entry stored by the server');
     await p.reload(); await p.waitForSelector('.page'); ok((await p.locator('#top').innerText()).includes('Rahimova'), 'reload keeps the session');
+    await p.evaluate(() => { location.hash = '#/members?q=QA-777001'; }); await p.waitForTimeout(800);
+    ok((await p.locator('#view').innerText()).includes('Server Sinov'), 'member still there after reload');
     await logoutWait(); await p.reload(); await p.waitForTimeout(700);
     ok(await p.locator('[name=email]').isVisible(), 'after sign-out a reload shows sign-in');
     // the same 2FA code cannot be used twice

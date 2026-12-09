@@ -44,6 +44,7 @@ export const admin = {
   users: () => call('/admin/users'),
   audit: () => call('/admin/audit'),
   verify: () => call('/admin/audit/verify'),
+  goLive: () => call('/admin/dataset', { mode: 'live', confirm: 'LIVE' }),
   create: (form) => call('/admin/users', form),
   reset: (id, mfa) => call(`/admin/users/${id}/reset`, { mfa: !!mfa }),
   active: (id, on) => call(`/admin/users/${id}/active`, { active: !!on }),

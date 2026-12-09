@@ -78,7 +78,7 @@ export function mount(el, rerender) {
     if(!basis?.reportValidity()||!dateField?.reportValidity()||!basis.value.trim())return;
     if(new Date(dateField.value+'T00:00:00')>receipt.date){toast(t('validFrom'),'bad');return;}
     const priorCount=allocationsFor(receipt.id).length;
-    const allocationId=priorCount?receipt.id+'-v'+(priorCount+1):receipt.id;
+    const allocationId=priorCount?receipt.id+'~'+(priorCount+1):receipt.id;
     const split = distribute(receipt.amount, f.rule, Number(f.groupRate ?? 10)).rows;
     if (!split.length) return;
     if (current && !voidAllocation(current, basis.value.trim())) { toast(t('resplitPaid'), 'bad'); return; }

@@ -1,6 +1,6 @@
-import { STATE, saveServer } from './server-state.js';
+import { STATE, saveRows } from './server-state.js';
 import { AUTH } from './config.js';
-import { nextCardNumber, distribute, MEMBERS, BANK, AGG, OBLIGATIONS, AUDIT, nthWorkday, iso, refreshDeadline, YEAR, MONTHS, TODAY, memberRate, accrue } from './data.js';
+import { nextCardNumber, distribute, MEMBERS, BANK, AGG, OBLIGATIONS, AUDIT, nthWorkday, iso, refreshDeadline, YEAR, MONTHS, TODAY, memberRate, accrue, LIVE } from './data.js';
 
 export const allocations = [];
 // ref -> its allocations (incl. voided). Built on first use, kept in step by addAllocation; replaces full scans per receipt.
@@ -51,8 +51,32 @@ function setAside(raw) {
   try { localStorage.setItem(key + '.broken', raw); localStorage.removeItem(key); } catch (e) { /* storage unavailable */ }
   storageProblem = 'corrupt';
 }
+/** The records the server sent, in the shape of a saved copy. A record that cannot be read is left out (and reported),
+ *  never allowed to stop the app; the server itself refuses wrongly typed records. */
+// the fields every page relies on: a record without them is left out rather than breaking a page for everyone
+const SHAPE = {
+  members: (d) => d.joined instanceof Date && typeof d.society === 'string' && typeof d.name === 'string' && typeof d.doc === 'string' && typeof d.group === 'string' && Number.isFinite(d.due) && Number.isFinite(d.paid),
+  bank: (d) => d.date instanceof Date && Number.isFinite(d.amount) && typeof d.payer === 'string',
+  obligations: (d) => d.dueDate instanceof Date && Number.isFinite(d.amount) && Number.isFinite(d.paid),
+  allocations: (d) => Number.isFinite(d.amount) && Array.isArray(d.rows),
+  closings: (d) => Number.isFinite(d.month),
+};
+function serverState() {
+  const st = { agg: {}, aggYear: YEAR, events: [] };
+  for (const name of Object.keys(tables)) st[name] = [];
+  let bad = 0;
+  for (const [tbl, rows] of Object.entries(STATE.rows || {})) for (const r of rows) {
+    let doc; try { doc = JSON.parse(r.doc, revive); } catch (e) { bad++; continue; }
+    if (tbl === 'agg') { if (doc && doc.year === YEAR && AGG[r.id] && isSeries(doc.charged) && isSeries(doc.received)) st.agg[r.id] = doc; else if (!doc || doc.year === YEAR) bad++; continue; }
+    if (!tables[tbl] || !isRow(doc) || !(SHAPE[tbl] || (() => true))(doc)) { bad++; continue; }
+    st[tbl].push(doc);
+  }
+  st.events = (STATE.events || []).map((e) => ({ at: new Date(String(e.at).replace(' ', 'T') + 'Z'), user: e.user, kind: e.kind, text: e.text, obj: e.obj, basis: e.basis, ip: '' }));
+  if (bad) storageProblem = 'corrupt';
+  return st;
+}
 let raw = null, state = null, noSave = false;
-if (AUTH.server) { raw = STATE ? STATE.records : null; if (!STATE) noSave = true; } // no server data: show, never save
+if (AUTH.server) { if (STATE) state = serverState(); else noSave = true; } // no server data: show, never save
 else try { raw = localStorage.getItem(key); } catch (e) { /* storage blocked */ }
 if (raw) {
   try { state = JSON.parse(raw, revive); } catch (e) { state = null; }
@@ -75,8 +99,9 @@ if (state) {
     const fit = (saved, fresh) => fresh.map((v, i) => i < saved.length ? saved[i] : v);
     const savedLen = {};
     if ((state.aggYear ?? 2026) === YEAR) for (const [id, a] of Object.entries(state.agg || {})) { AGG[id] = { charged: fit(a.charged, AGG[id].charged), received: fit(a.received, AGG[id].received) }; savedLen[id] = a.charged.length; }
+    if (LIVE) recompute();
     // members entered in the system keep accruing dues every month: charge the months opened since the last save
-    for (const m of MEMBERS) {
+    else for (const m of MEMBERS) {
       if (m.startYear === undefined) continue;
       accrue(m);
       if (m.status !== 'active' || !AGG[m.society]) continue;
@@ -92,6 +117,25 @@ if (state) {
     setAside(raw);
     if (!AUTH.server) location.reload();
   }
+}
+
+/** Real work (no sample data): charges come from the members, receipts from the matched dues lines of the bank. */
+function recompute() {
+  for (const id of Object.keys(AGG)) AGG[id] = { charged: Array(MONTHS).fill(0), received: Array(MONTHS).fill(0) };
+  for (const m of MEMBERS) {
+    if (m.startYear !== undefined) accrue(m);
+    if (m.status === 'active' && AGG[m.society]) for (let k = m.startM; k < MONTHS; k++) AGG[m.society].charged[k] += memberRate(m);
+  }
+  for (const b of BANK) if (b.status === 'matched' && (b.kind ?? 'memberDues') === 'memberDues' && b.society && AGG[b.society]
+    && b.date instanceof Date && b.date.getFullYear() === YEAR && b.month >= 0 && b.month < MONTHS) AGG[b.society].received[b.month] += b.amount;
+}
+if (AUTH.server && STATE && LIVE && !state) recompute();
+/** What the server holds of each record ('table:id' -> JSON): a save sends only the records that differ. */
+const sent = new Map();
+const aggDoc = (id) => JSON.stringify({ year: YEAR, charged: AGG[id].charged, received: AGG[id].received });
+if (AUTH.server) {
+  for (const [name, rows] of Object.entries(tables)) for (const row of rows) sent.set(`${name}:${rowKey(name, row)}`, JSON.stringify(row));
+  for (const id of Object.keys(AGG)) sent.set(`agg:${id}`, aggDoc(id));
 }
 
 export function districtSplit(amount, societyIds, month) {
@@ -130,7 +174,7 @@ export function autoAllocate(r, user) {
   const rows = distribute(r.amount, rule).rows;
   if (!rows.length) return null;
   const n = prior.length;
-  const id = n ? r.id + '-v' + (n + 1) : r.id;
+  const id = n ? r.id + '~' + (n + 1) : r.id;
   const a = { id, auto: true, basis: AUTO_BASIS[rule], effective: iso(r.date), ref: r.id, society: r.society, region: r.region,
     month: r.month, amount: r.amount, rule, rows, at: new Date(), user };
   addAllocation(a);
@@ -158,9 +202,19 @@ function changed() {
   return changes;
 }
 let queued = null;
+const unsent = [];
 function flushQueued() {
   const notes = queued; queued = null;
-  if (!noSave) saveServer('records', JSON.stringify({ ...changed(), agg: AGG, aggYear: YEAR, events }), notes.reverse().join(' · ').slice(0, 250));
+  if (noSave) return;
+  const out = [];
+  for (const [name, rows] of Object.entries(tables)) for (const row of rows) {
+    const id = rowKey(name, row), doc = JSON.stringify(row);
+    if (sent.get(`${name}:${id}`) !== doc) out.push({ tbl: name, id, doc });
+  }
+  if (!LIVE) for (const id of Object.keys(AGG)) { const doc = aggDoc(id); if (sent.get(`agg:${id}`) !== doc) out.push({ tbl: 'agg', id, doc }); }
+  const ev = unsent.splice(0).reverse().map((e) => ({ kind: e.kind, text: String(e.text ?? ''), obj: String(e.obj ?? ''), basis: String(e.basis ?? '') }));
+  // what failed stays different from 'sent' and goes again with the next action
+  saveRows(out, ev, notes.reverse().join(' · ').slice(0, 250)).then((ok) => { if (ok) for (const r of out) sent.set(`${r.tbl}:${r.id}`, r.doc); else unsent.unshift(...ev.reverse()); });
 }
 export function saveLocal(event) {
   events.unshift(event);
@@ -168,6 +222,7 @@ export function saveLocal(event) {
     // every log() of the same click is gathered and sent once, after the click's code has finished
     if (!queued) { queued = []; queueMicrotask(flushQueued); }
     queued.push(event && event.text || '');
+    if (event) unsent.unshift(event);
     return true;
   }
   const changes = changed();
