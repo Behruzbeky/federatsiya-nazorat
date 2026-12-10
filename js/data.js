@@ -429,6 +429,25 @@ for (let i = 0; i < 60; i++) {
 
 // In real work nothing is generated: the structure (regions, societies, groups) stays, every record comes from the server.
 if (LIVE) {
+  // the organisation directory the administrator loaded replaces the built-in societies and groups (the 14 regions stay)
+  const O = STATE.orgs;
+  if (O && Array.isArray(O.societies) && Array.isArray(O.groups)) {
+    for (const o of [...SOCIETIES, ...GROUPS]) delete byId[o.id];
+    for (const id of Object.keys(AGG)) delete AGG[id];
+    SOCIETIES.length = 0; GROUPS.length = 0;
+    for (const r of REGIONS) r.societies = [];
+    for (const o of O.societies) {
+      const region = byId[o.region]; if (!region) continue;
+      const s = { id: o.id, region: o.region, name: o.name, groups: [], account: o.account || '', payRate: 0, discipline: 0 };
+      region.societies.push(s.id); SOCIETIES.push(s); byId[s.id] = s;
+      AGG[s.id] = { charged: Array(MONTHS).fill(0), received: Array(MONTHS).fill(0) };
+    }
+    for (const o of O.groups) {
+      const s = byId[o.society]; if (!s) continue;
+      const g = { id: o.id, society: s.id, region: s.region, n: Number(o.id.split('-G')[1]), name: o.name || '', head: '—' };
+      s.groups.push(g.id); GROUPS.push(g); byId[g.id] = g;
+    }
+  }
   for (const a of [MEMBERS, BANK, OBLIGATIONS, REGISTERS, EXPENSES, AUDIT]) a.length = 0;
   for (const id of Object.keys(AGG)) AGG[id] = { charged: Array(MONTHS).fill(0), received: Array(MONTHS).fill(0) };
   for (const g of GROUPS) g.head = '—';

@@ -280,6 +280,36 @@ const sql = (q) => execFileSync(MYSQL, ['-ufn', '-pfnpass', '-h127.0.0.1', '-P33
       await p.evaluate(() => { location.hash = '#/settings'; }); await p.waitForSelector('#accounts .tbl'); await p.waitForTimeout(500);
       await p.locator('#accounts').screenshot({ path: path.join(process.env.SHOTS, 'requests.png') });
     }
+    const bk = await fetch(BASE + '/api/admin/backup', { headers: withC(ac) }); const bj = await bk.json();
+    ok(bk.status === 200 && Array.isArray(bj.fn_rows) && bj.fn_users.length > 0 && !JSON.stringify(bj).match(/pw_hash|argon2|totp|mail_code/), 'backup: all working data, no passwords or keys');
+    ok((await fetch(BASE + '/api/admin/backup')).status === 401, 'backup only for a signed-in administrator');
+    // organisation directory: loaded by the administrator from a file; ids kept, nothing in use may disappear
+    const inUse = sql("SELECT DISTINCT org FROM fn_rows WHERE org LIKE 'R%-S%' UNION SELECT grp FROM fn_rows WHERE grp <> '' UNION SELECT scope_org FROM fn_users WHERE scope_org IS NOT NULL").trim().split('\n').filter(Boolean);
+    ok((await apost('/admin/orgs', { doc: { societies: [{ id: 'R03-S1', region: 'R03', name: 'X', account: '' }], groups: [] } })).status === 409, 'directory without a society in use refused');
+    ok((await apost('/admin/orgs', { doc: { societies: [{ id: 'R10-S1', region: 'R10', name: 'X', account: '12AB' }], groups: [] } })).status === 422, 'directory with a bad account refused');
+    const socIds = [...new Set(inUse.map((o) => o.split('-G')[0]))];
+    const csv = 'Viloyat;Jamiyat;Hisob raqami;Guruh\n' + socIds.map((id) => { const reg = { R01: 'Qoraqalpogʻiston', R10: 'Самаркандская область' }[id.split('-')[0]] || id.split('-')[0];
+      const gs = inUse.filter((o) => o.startsWith(id + '-G')).map((g) => +g.split('-G')[1]); const max = Math.max(1, ...gs);
+      return Array.from({ length: max }, (_, i) => `${reg};Jamiyat ${id};2021200090000000${id.replace(/\D/g, '').padStart(4, '0').slice(-4)};${i + 1}-guruh`).join('\n'); }).join('\n')
+      + '\nBuxoro viloyati;Gʻijduvon tumani;20212000900000009999;\n';
+    // ids follow the order of the file: the societies in use are listed in their own order, so they get their own ids
+    await p.goto(BASE + '/'); await p.waitForSelector('[name=email]'); await creds('admin@nazorat.test', 'Bosh-Nazorat-2026x'); await p.waitForSelector('.page');
+    await p.evaluate(() => { location.hash = '#/settings'; }); await p.waitForSelector('#orgsDir [data-od=choose]');
+    await p.setInputFiles('#odFile', { name: 'orgs.csv', mimeType: 'text/csv', buffer: Buffer.from(csv) });
+    await p.waitForSelector('#orgsDir .tbl');
+    const pv = await p.locator('#orgsDir').innerText();
+    ok(pv.includes('Buxoro') && pv.includes('Samarqand') && !!(await p.locator('[data-od=save]').count()), 'directory file read: regions recognised in Uzbek and Russian, preview shown');
+    await Promise.all([p.waitForEvent('load'), p.click('[data-od=save]')]); await p.waitForSelector('.page');
+    const od = JSON.parse(sql("SELECT doc FROM fn_state WHERE part = 'orgs'").trim());
+    ok(od.societies.some((x) => x.id === 'R03-S1' && x.name === 'Gʻijduvon tumani' && x.account === '20212000900000009999') && od.groups.some((g) => g.id === 'R03-S1-G1'), 'directory stored: new society with its account and a first group');
+    ok(inUse.every((o) => od.societies.some((x) => x.id === o) || od.groups.some((g) => g.id === o)), 'societies and groups in use kept their ids');
+    const st2 = await p.evaluate(() => fetch('/api/state').then((r) => r.json()));
+    ok(st2.orgs && st2.orgs.societies.length === od.societies.length, 'everyone receives the directory with the data');
+    await p.evaluate(() => { location.hash = '#/settings'; }); await p.waitForSelector('#orgsDir');
+    ok((await p.locator('#orgsDir').innerText()).includes(`обществ ${od.societies.length}`), 'settings show the loaded directory');
+    const app = await p.evaluate(async () => { const d = await import('/js/data.js'); return { n: d.SOCIETIES.length, g: d.GROUPS.length, gij: d.SOCIETIES.find((x) => x.id === 'R03-S1') }; });
+    ok(app.n === od.societies.length && app.g === od.groups.length && app.gij && app.gij.name === 'Gʻijduvon tumani' && app.gij.account === '20212000900000009999', 'the app works with the loaded societies and groups only (no sample ones)');
+    await logoutWait();
     const kinds2 = sql('SELECT kind FROM fn_audit').split('\n');
     ok(['access.requested', 'access.rejected'].every((k) => kinds2.includes(k)), 'requests and decisions are in the audit journal');
     ok(errs.length === 0, 'no page errors ' + errs.join('; '));

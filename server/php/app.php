@@ -235,10 +235,46 @@ function remember_device(int $uid, int $credVer): void {
   device_cookie($tok, DEVICE_TTL);
 }
 /** The organisation list published with the site (orgs.json next to app.php): unknown ids are refused. */
-function org_known(string $id): bool {
+function org_known(string $id, bool $reload = false): bool {
   static $set = null;
-  if ($set === null) { $f = __DIR__ . '/orgs.json'; $set = is_file($f) ? array_flip(json_decode((string)file_get_contents($f), true) ?: []) : []; }
+  if ($set === null || $reload) {
+    $d = orgs_doc();
+    if ($d) { // the directory the administrator loaded: the 14 regions, its societies and groups
+      $set = [];
+      for ($i = 1; $i <= 14; $i++) $set[sprintf('R%02d', $i)] = 1;
+      foreach ($d['societies'] as $o) $set[$o['id']] = 1;
+      foreach ($d['groups'] as $o) $set[$o['id']] = 1;
+    } else { $f = __DIR__ . '/orgs.json'; $set = is_file($f) ? array_flip(json_decode((string)file_get_contents($f), true) ?: []) : []; }
+  }
   return $id === '' || $id === 'CENTER' || !$set || isset($set[$id]);
+}
+/** The organisation directory loaded by the administrator ({ societies, groups }), or null while the built-in one is used. */
+function orgs_doc(): ?array {
+  $d = q("SELECT doc FROM fn_state WHERE part = 'orgs'")->fetchColumn();
+  $d = $d === false ? null : json_decode((string)$d, true);
+  return is_array($d) && isset($d['societies'], $d['groups']) ? $d : null;
+}
+/** Check a directory sent by the administrator; returns it cleaned, or fails with what is wrong. */
+function orgs_valid($d): array {
+  if (!is_array($d) || !is_array($d['societies'] ?? null) || !is_array($d['groups'] ?? null) || count($d['societies']) > 3000 || count($d['groups']) > 30000) fail(422, 'bad_orgs');
+  $soc = []; $acc = []; $out = ['societies' => [], 'groups' => []];
+  foreach ($d['societies'] as $o) {
+    $id = (string)($o['id'] ?? ''); $name = trim((string)($o['name'] ?? '')); $a = preg_replace('/\s+/', '', (string)($o['account'] ?? ''));
+    if (!preg_match('/^(R(0[1-9]|1[0-4]))-S\d{1,3}$/', $id, $m) || ($o['region'] ?? '') !== $m[1] || $name === '' || mb_strlen($name) > 120) fail(422, 'bad_orgs', ['at' => $id]);
+    if ($a !== '' && !preg_match('/^\d{16,27}$/', $a)) fail(422, 'bad_account', ['at' => $id]);
+    if (isset($soc[$id])) fail(422, 'bad_orgs', ['at' => $id]);
+    if ($a !== '' && isset($acc[$a])) fail(422, 'account_twice', ['at' => $id]);
+    $soc[$id] = 1; if ($a !== '') $acc[$a] = 1;
+    $out['societies'][] = ['id' => $id, 'region' => $m[1], 'name' => $name, 'account' => $a];
+  }
+  $grp = [];
+  foreach ($d['groups'] as $o) {
+    $id = (string)($o['id'] ?? ''); $name = trim((string)($o['name'] ?? ''));
+    if (!preg_match('/^(R\d{2}-S\d{1,3})-G\d{1,3}$/', $id, $m) || !isset($soc[$m[1]]) || ($o['society'] ?? '') !== $m[1] || isset($grp[$id]) || mb_strlen($name) > 120) fail(422, 'bad_orgs', ['at' => $id]);
+    $grp[$id] = 1;
+    $out['groups'][] = ['id' => $id, 'society' => $m[1], 'name' => $name];
+  }
+  return $out;
 }
 
 /* ---------- session ---------- */
@@ -538,7 +574,7 @@ if ($method !== 'GET' && ($_SERVER['HTTP_X_FN'] ?? '') !== '1') fail(403, 'bad_r
 $host = $_SERVER['HTTP_HOST'] ?? '';
 $scheme = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') ? 'https' : 'http'; // the site itself forces https; plain http is the local test server
 if (isset($_SERVER['HTTP_ORIGIN']) && $_SERVER['HTTP_ORIGIN'] !== $scheme . '://' . $host) fail(403, 'bad_origin');
-$raw = file_get_contents('php://input', false, null, 0, $path === '/rows' ? 12000000 : ($path === '/state' ? 300000 : 20000)) ?: '';
+$raw = file_get_contents('php://input', false, null, 0, $path === '/rows' ? 12000000 : ($path === '/state' ? 300000 : ($path === '/admin/orgs' ? 4000000 : 20000))) ?: '';
 $body = $raw !== '' ? json_decode($raw, true) : [];
 if (!is_array($body)) fail(400, 'bad_json');
 
@@ -678,7 +714,7 @@ try {
         $events[] = ['at' => $e['at'], 'user' => $e['label'], 'kind' => $e['kind'], 'text' => $e['text'], 'obj' => $e['obj'], 'basis' => $e['basis']];
         if (count($events) >= 5000) break;
       }
-      return ['dataset' => dataset(), 'version' => $v, 'holidays' => $hol === false ? null : $hol, 'rows' => (object)$rows, 'events' => $events];
+      return ['dataset' => dataset(), 'version' => $v, 'holidays' => $hol === false ? null : $hol, 'orgs' => orgs_doc(), 'rows' => (object)$rows, 'events' => $events];
     });
     out(200, $d);
   }
@@ -860,6 +896,36 @@ try {
       $f = account_fields($body);
       $pw = tx(fn() => create_account($f, (int)$a['id'], $f['role'] . ' ' . ($f['scope_group'] ?? $f['scope_org'] ?? 'republic')));
       out(200, ['email' => $f['email'], 'password' => $pw, 'mailed' => !empty($body['mail']) && temp_mail($f['email'], $f['full_name'], $pw)]);
+    }
+    // the organisation directory (societies with their bank accounts, support groups); nothing in use may disappear
+    if ($method === 'POST' && $path === '/admin/orgs') {
+      $d = orgs_valid($body['doc'] ?? null);
+      $n = tx(function () use ($a, $d) {
+        // only for real work: the sample records keep the built-in list
+        if (q("SELECT v FROM fn_meta WHERE k = 'dataset' FOR UPDATE")->fetchColumn() !== 'live') fail(409, 'not_live');
+        $keep = array_flip(array_merge(array_column($d['societies'], 'id'), array_column($d['groups'], 'id')));
+        $used = [];
+        foreach (q("SELECT org AS o FROM fn_rows WHERE org LIKE 'R%-S%' UNION SELECT org2 FROM fn_rows WHERE org2 LIKE 'R%-S%' UNION SELECT grp FROM fn_rows WHERE grp <> ''
+                    UNION SELECT scope_org FROM fn_users WHERE scope_org LIKE 'R%-S%' UNION SELECT scope_group FROM fn_users WHERE scope_group IS NOT NULL")->fetchAll(PDO::FETCH_COLUMN) as $o)
+          if ($o !== null && $o !== '' && !isset($keep[$o])) $used[] = $o;
+        if ($used) fail(409, 'org_in_use', ['ids' => array_slice($used, 0, 20)]);
+        $doc = json_encode($d, JSON_UNESCAPED_UNICODE);
+        $old = q("SELECT doc FROM fn_state WHERE part = 'orgs'")->fetchColumn();
+        if ($old !== false) q('INSERT INTO fn_state_history (part, version, doc, saved_at, saved_by) VALUES (?,?,?,?,?)', ['orgs', 0, $old, now(), $a['id']]);
+        q('REPLACE INTO fn_state (part, doc, updated_at, updated_by) VALUES (?,?,?,?)', ['orgs', $doc, now(), $a['id']]);
+        audit((int)$a['id'], 'admin.orgs', 'orgs', count($d['societies']) . ' jamiyat, ' . count($d['groups']) . ' guruh');
+        return count($d['societies']);
+      });
+      out(200, ['ok' => true, 'societies' => $n]);
+    }
+    // a full copy of the working data for the administrator to keep (passwords, keys and codes are never in it)
+    if ($method === 'GET' && $path === '/admin/backup') {
+      $d = ['made' => now(), 'schema' => FN_SCHEMA, 'dataset' => dataset()];
+      foreach (['fn_rows', 'fn_events', 'fn_state', 'fn_audit', 'fn_requests', 'fn_rows_hist'] as $tb) $d[$tb] = q("SELECT * FROM $tb")->fetchAll();
+      $d['fn_users'] = q('SELECT id, email, full_name, role, scope_org, scope_group, active, must_change, created_at, created_by, last_login FROM fn_users')->fetchAll();
+      audit((int)$a['id'], 'admin.backup', 'backup', count($d['fn_rows']) . ' yozuv');
+      header('Content-Disposition: attachment; filename="nazorat-zaxira-' . gmdate('Y-m-d-Hi') . '.json"');
+      out(200, $d);
     }
     if ($method === 'GET' && $path === '/admin/requests')
       out(200, array_map('public_request', q("SELECT r.*, u.full_name AS decider FROM fn_requests r LEFT JOIN fn_users u ON u.id = r.decided_by

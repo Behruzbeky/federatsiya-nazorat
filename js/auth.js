@@ -54,6 +54,7 @@ export const admin = {
   create: (form) => call('/admin/users', form),
   reset: (id, mfa, code, mail) => call(`/admin/users/${id}/reset`, mfa ? { mfa: true, code, mail: !!mail } : { mfa: false, mail: !!mail }),
   requests: () => call('/admin/requests'),
+  orgs: (doc) => call('/admin/orgs', { doc }),
   approve: (id, form) => call(`/admin/requests/${id}/approve`, form),
   reject: (id, reason) => call(`/admin/requests/${id}/reject`, { reason }),
   active: (id, on) => call(`/admin/users/${id}/active`, { active: !!on }),

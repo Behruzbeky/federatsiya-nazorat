@@ -41,7 +41,7 @@ export function orgName(id) {
   const o = byId[id]; if (!o) return id;
   if (o.societies) return regionName(id);
   if (o.groups) return o.name;
-  return `${byId[o.society].name} · №${o.n}`;
+  return o.name ? `${byId[o.society].name} · ${o.name}` : `${byId[o.society].name} · №${o.n}`;
 }
 
 const memo = new Map();

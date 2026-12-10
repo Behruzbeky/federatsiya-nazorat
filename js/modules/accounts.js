@@ -38,7 +38,7 @@ export async function mount(box) {
       <td class="r">${r.status === 'new' ? `<button class="btn sm primary" type="button" data-acc="approve:${r.id}">${esc(t('rq_approve'))}</button>
         <button class="btn sm" type="button" data-acc="reject:${r.id}">${esc(t('rq_reject'))}</button>` : ''}</td></tr>`).join('');
     const reqCard = card(t('rq_title'), reqs.length ? `<div class="tbl-wrap"><table class="tbl"><tbody>${reqRows}</tbody></table></div>` : `<p class="muted">${esc(t('rq_none'))}</p>`);
-    box.innerHTML = reqCard + card(t('acc_title'), `<div class="tbl-wrap"><table class="tbl"><thead><tr><th>${esc(t('acc_person'))}</th><th>${esc(t('role'))}</th><th>${esc(t('acc_scope'))}</th><th>${esc(t('status'))}</th><th>${esc(t('acc_last'))}</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>
+    box.innerHTML = reqCard + '<div id="orgsDir"></div>' + card(t('acc_title'), `<div class="tbl-wrap"><table class="tbl"><thead><tr><th>${esc(t('acc_person'))}</th><th>${esc(t('role'))}</th><th>${esc(t('acc_scope'))}</th><th>${esc(t('status'))}</th><th>${esc(t('acc_last'))}</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>
       <form id="accNew" class="acc-form" autocomplete="off">
         <label class="field"><span>${esc(t('acc_person'))}</span><input name="full_name" required maxlength="120"></label>
         <label class="field"><span>${esc(t('email'))}</span><input name="email" type="email" required maxlength="190" spellcheck="false"></label>
@@ -48,10 +48,11 @@ export async function mount(box) {
         <button class="btn primary" type="submit">${icon('plus', 15)}<span>${esc(t('acc_create'))}</span></button>
       </form>
       <div class="note">${icon('lock', 16)}<span>${esc(t('acc_note'))}</span></div>
-      <p><button class="btn ghost sm" type="button" data-acc="journal">${esc(t('acc_journal'))}</button></p>`)
+      <p><button class="btn ghost sm" type="button" data-acc="journal">${esc(t('acc_journal'))}</button> <a class="btn ghost sm" href="/api/admin/backup" download>${icon('download', 14)} ${esc(t('acc_backup'))}</a></p>`)
       + card(t('ds_title'), LIVE ? `<p><span class="pill ok"><i></i>${esc(t('ds_live'))}</span></p>` : `<p>${esc(t('ds_demo'))}</p>
         <form id="goLive" class="acc-form" autocomplete="off"><label class="field"><span>${esc(t('ds_type', { w: t('ds_word') }))}</span><input name="w" required spellcheck="false"></label>
         <button class="btn danger" type="submit">${esc(t('ds_go'))}</button></form>`);
+    const od = box.querySelector('#orgsDir'); if (od) (await import('./orgs-dir.js')).mountOrgs(od, api);
     const gl = box.querySelector('#goLive');
     if (gl) gl.onsubmit = async (e) => {
       e.preventDefault();
