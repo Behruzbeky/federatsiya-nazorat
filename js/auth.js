@@ -27,7 +27,7 @@ export async function enroll() {
   const q = qrcode(0, 'M'); q.addData(uri); q.make();
   return { factorId: 'totp', secret, qr: 'data:image/svg+xml;utf-8,' + encodeURIComponent(q.createSvgTag({ cellSize: 4, margin: 2, scalable: true })) };
 }
-export async function verify(code, remember) { await call('/mfa/verify', { code, remember: !!remember }); full = true; }
+export async function verify(code) { await call('/mfa/verify', { code }); full = true; }
 export async function changePassword(password) { await call('/password', { password }); }
 /** Reopening the page: the cookie may still hold a full session. */
 export async function refresh() { await call('/me'); full = true; }

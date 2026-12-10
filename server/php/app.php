@@ -11,7 +11,7 @@ declare(strict_types=1);
 
 const FN_SCHEMA = 7;
 const CODE_TTL = 600;        // a sign-in code sent by e-mail works for 10 min
-const DEVICE_TTL = 2592000;  // a remembered device skips the code for 30 days
+const DEVICE_TTL = 31536000; // a device that passed the e-mailed code once is not asked again for a year
 const TEMP_TTL = 259200;     // a temporary password works for 72 h, then the administrator issues a new one
 const IDLE = 1800;            // 30 min without requests ends the session
 const ABSOLUTE = 43200;       // 12 h at most
@@ -184,6 +184,7 @@ function pw_ok(string $pw): bool {
 }
 /** A fresh code from the administrator's phone app for a dangerous action (reset of 2FA, switch to real work). */
 function fresh_mfa(array $a, $code): void {
+  if ($a['role'] === 'admin') return; // the administrator has no second step (federation's decision)
   if (!is_string($code) || !preg_match('/^\d{6}$/', $code)) fail(403, 'mfa_required');
   $u = lock_user((int)$a['id']);
   if (mail_code_ok($u, $a['sid'], $code)) { q('UPDATE fn_users SET mfa_fails = 0 WHERE id = ?', [$u['id']]); return; }
@@ -224,7 +225,7 @@ function device_known(array $u): bool {
   $tok = $_COOKIE['fn_dev'] ?? '';
   if (!preg_match('/^[0-9a-f]{64}$/', $tok)) return false;
   $d = q('SELECT * FROM fn_devices WHERE id = ? AND user_id = ?', [hash('sha256', $tok), $u['id']])->fetch();
-  return $d && (int)$d['cred_ver'] === (int)$u['cred_ver'] && strtotime($d['expires'] . ' UTC') > time() && !$u['must_change'];
+  return $d && (int)$d['cred_ver'] === (int)$u['cred_ver'] && strtotime($d['expires'] . ' UTC') > time();
 }
 function remember_device(int $uid, int $credVer): void {
   $tok = bin2hex(random_bytes(32));
@@ -584,10 +585,10 @@ try {
       // the password was checked against $u; if an administrator reset it meanwhile, this sign-in does not count
       if ($now['pw_hash'] !== $u['pw_hash'] || !$now['active'] || ($now['locked_until'] && strtotime($now['locked_until'] . ' UTC') > time())) fail(400, 'invalid_credentials');
       q('UPDATE fn_users SET fails = 0 WHERE id = ?', [$u['id']]);
-      if (device_known($now)) { // a remembered device: the password is enough
+      if ($now['role'] === 'admin' || device_known($now)) { // the administrator, or a device that passed the code before: the password is enough
         new_session((int)$u['id'], 'full', (int)$now['cred_ver']);
         q('UPDATE fn_users SET last_login = ? WHERE id = ?', [now(), $u['id']]);
-        audit((int)$u['id'], 'auth.login', $u['email'], 'Eslab qolingan qurilma');
+        audit((int)$u['id'], 'auth.login', $u['email'], $now['role'] === 'admin' ? 'Parol bilan' : 'Tanish qurilma');
         return ['step' => 'done'];
       }
       $sid = new_session((int)$u['id'], 'password', (int)$now['cred_ver']);
@@ -615,8 +616,8 @@ try {
 
   if ($method === 'POST' && $path === '/mfa/verify') {
     $s = need('password');
-    $code = (string)($body['code'] ?? ''); $remember = ($body['remember'] ?? false) === true;
-    $r = tx(function () use ($s, $code, $remember) {
+    $code = (string)($body['code'] ?? '');
+    $r = tx(function () use ($s, $code) {
       $u = lock_user((int)$s['id']); // one verification per account at a time: a code cannot be used twice in parallel
       if ($u['locked_until'] && strtotime($u['locked_until'] . ' UTC') > time()) return 'rate';
       $byMail = mail_code_ok($u, $s['sid'], $code);
@@ -640,7 +641,7 @@ try {
       if (q('DELETE FROM fn_sessions WHERE id = ? AND cred_ver = ?', [$s['sid'], $u['cred_ver']])->rowCount() !== 1) return 'gone';
       q('UPDATE fn_users SET totp_step = ?, mfa_fails = 0, last_login = ?' . ($enrolling ? ', totp = ?, totp_pending = NULL' : '') . ' WHERE id = ?', $enrolling ? [$step, now(), seal($secret), $u['id']] : [$step, now(), $u['id']]);
       new_session((int)$u['id'], 'full', (int)$u['cred_ver']); // a new id: the one seen before 2FA is never promoted
-      if ($remember) remember_device((int)$u['id'], (int)$u['cred_ver']);
+      remember_device((int)$u['id'], (int)$u['cred_ver']); // the code is asked once per device
       if ($enrolling) audit((int)$u['id'], 'auth.2fa_enrolled', $u['email'], 'Ikki bosqichli himoya ulandi');
       audit((int)$u['id'], 'auth.login', $u['email']);
       return 'ok';
@@ -810,6 +811,8 @@ try {
       if ((int)$u['cred_ver'] !== (int)$s['s_ver']) fail(401, 'no_session');
       q('UPDATE fn_users SET pw_hash = ?, must_change = 0, temp_until = NULL, cred_ver = cred_ver + 1 WHERE id = ?', [$hash, $u['id']]);
       q('UPDATE fn_sessions SET cred_ver = ? WHERE id = ?', [(int)$u['cred_ver'] + 1, $s['sid']]);
+      // the device in hand stays known (the code was entered on it); every other device asks again
+      if (preg_match('/^[0-9a-f]{64}$/', (string)($_COOKIE['fn_dev'] ?? ''))) q('UPDATE fn_devices SET cred_ver = ? WHERE id = ? AND user_id = ?', [(int)$u['cred_ver'] + 1, hash('sha256', $_COOKIE['fn_dev']), $u['id']]);
       q('DELETE FROM fn_sessions WHERE user_id = ? AND id <> ?', [$u['id'], $s['sid']]); // other devices must sign in again
       audit((int)$u['id'], 'auth.password', $u['email'], 'Parol almashtirildi');
     });

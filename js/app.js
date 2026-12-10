@@ -86,7 +86,7 @@ function stepCode(st) {
   loginStep(`<h3 class="lg-h">${esc(t('otpTitle'))}</h3>
     <p class="muted small">${esc(st.mailed ? t('code_sent', { to: st.to }) : t('code_notSent'))}${st.app ? ' ' + esc(t('code_orApp')) : ''}</p>
     <label class="field"><span>${esc(t('mfaCode'))}</span><input name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required></label>
-    <label style="display:flex;gap:8px;align-items:center;margin:2px 0 10px"><input type="checkbox" name="remember" checked> <span class="small">${esc(t('code_remember'))}</span></label>
+    <p class="muted small">${esc(t('code_once'))}</p>
     <button class="btn primary block" type="submit">${esc(t('next'))}</button>
     <button class="btn ghost block sm" type="button" data-auth="resend">${esc(t('code_resend'))}</button>
     <button class="btn ghost block sm" type="button" data-auth="cancel">${esc(t('back'))}</button>`);
@@ -140,7 +140,7 @@ function serverLogin() {
         if (st.step === 'done') return await finishLogin(false);
         flow = st; stepCode(flow);
       } else if (flow.step === 'code') {
-        await auth.verify(v.code.trim(), !!v.remember);
+        await auth.verify(v.code.trim());
         await finishLogin(false);
       } else if (flow.step === 'pw') {
         if (v.pw1 !== v.pw2) { busy(false); return showErr(t('pwMismatch')); }

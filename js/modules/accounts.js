@@ -10,17 +10,8 @@ const roleName = (id) => t((ROLES.find((r) => r.id === id) || {}).key || id);
 const scopeOptions = (kind) => (kind === 'region' ? REGIONS : kind === 'society' ? SOCIETIES : kind === 'group' ? GROUPS : [])
   .map((o) => `<option value="${esc(o.id)}">${esc(o.id)} · ${esc(orgName(o.id))}</option>`).join('');
 const errKey = { email_exists: 'acc_errExists', bad_email: 'acc_errEmail', bad_name: 'acc_errName', bad_scope: 'acc_errScope', not_self: 'acc_errSelf', last_admin: 'acc_errLastAdmin', mfa_required: 'err_mfa', already_live: 'ds_live', already_decided: 'rq_errDecided', bad_role: 'acc_errScope' };
-/** A dangerous action asks for a fresh code from the administrator's own phone app. */
-function askCode(run) {
-  drawer(t('acc_codeTitle'), `<form id="accCode" autocomplete="off"><p class="muted small" id="accCodeTo">…</p><label class="field"><span>${esc(t('acc_code'))}</span><input name="code" required inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code"></label>
-    <button class="btn primary" type="submit">${esc(t('save'))}</button></form>`);
-  const f = document.getElementById('accCode'); f.elements.code.focus();
-  api.sendCode().then((r) => { const el = document.getElementById('accCodeTo'); if (el) el.textContent = t(r.mailed ? 'code_sent' : 'code_notSent', { to: r.to }); })
-    .catch(() => { const el = document.getElementById('accCodeTo'); if (el) el.textContent = t('code_wait'); });
-  f.onsubmit = async (e) => {
-    e.preventDefault(); const b = f.querySelector('button'); if (b.disabled) return; b.disabled = true;
-    try { await run(f.elements.code.value.trim()); } catch (err) { b.disabled = false; toast(t(errKey[err.code] || 'err_server'), 'bad'); }
-  };
+function askCode(run) { // the administrator has no second step: the action runs at once
+  return Promise.resolve(run('')).catch((err) => toast(t(errKey[err.code] || 'err_server'), 'bad'));
 }
 
 let api = null;
