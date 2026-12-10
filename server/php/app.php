@@ -256,9 +256,10 @@ function new_session(int $uid, string $stage, int $credVer): string {
 function session(): ?array {
   $tok = $_COOKIE['fn_sid'] ?? '';
   if (!preg_match('/^[0-9a-f]{64}$/', $tok)) return null;
-  $s = q('SELECT s.id sid, s.stage, s.code_fails, s.created_at, s.last_seen, s.cred_ver s_ver, u.* FROM fn_sessions s JOIN fn_users u ON u.id = s.user_id WHERE s.id = ?', [hash('sha256', $tok)])->fetch();
+  // u.* is read first: the session's own times and stage must not be shadowed by the account's columns (fn_users.created_at)
+  $s = q('SELECT u.*, s.id sid, s.stage, s.code_fails, s.created_at s_created, s.last_seen s_seen, s.cred_ver s_ver FROM fn_sessions s JOIN fn_users u ON u.id = s.user_id WHERE s.id = ?', [hash('sha256', $tok)])->fetch();
   if (!$s) { cookie('', 0); return null; }
-  $t = time(); $created = strtotime($s['created_at'] . ' UTC'); $seen = strtotime($s['last_seen'] . ' UTC');
+  $t = time(); $created = strtotime($s['s_created'] . ' UTC'); $seen = strtotime($s['s_seen'] . ' UTC');
   $limit = $s['stage'] === 'full' ? IDLE : PW_STAGE;
   if ($s['stage'] !== 'full') $seen = $created;
   // a password change, reset or switch-off bumps cred_ver: every session made before it is dead, even one still being created

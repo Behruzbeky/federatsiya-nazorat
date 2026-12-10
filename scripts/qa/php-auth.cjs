@@ -43,6 +43,7 @@ const sql = (q) => execFileSync(MYSQL, ['-ufn', '-pfnpass', '-h127.0.0.1', '-P33
     const su = await (await post('/setup', { full_name: 'Bosh administrator', email: 'admin@nazorat.test' }, { 'X-FN-Setup': TOKEN })).json();
     ok(/^([A-Za-z2-9]{4}-){3}[A-Za-z2-9]{4}$/.test(su.password || ''), 'setup: first admin with a temporary password');
     ok((await post('/setup', { full_name: 'X', email: 'x@nazorat.test' }, { 'X-FN-Setup': TOKEN })).status === 409, 'setup: works only once');
+    sql('UPDATE fn_users SET created_at = NOW() - INTERVAL 3 DAY'); // an account older than the 12 h session limit must still sign in
     ok((await fetch(BASE + '/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })).status === 403, 'POST without X-FN header refused (CSRF)');
     ok((await post('/login', {}, { Origin: 'https://evil.example' })).status === 403, 'foreign Origin refused');
     ok(/argon2id/.test(sql("SELECT pw_hash FROM fn_users LIMIT 1")), 'passwords stored as Argon2id hashes');
