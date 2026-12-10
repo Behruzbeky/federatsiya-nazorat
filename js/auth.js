@@ -49,6 +49,7 @@ export async function signOut() {
 export const admin = {
   users: () => call('/admin/users'),
   audit: () => call('/admin/audit'),
+  logins: () => call('/admin/logins'),
   verify: () => call('/admin/audit/verify'),
   goLive: (code) => call('/admin/dataset', { mode: 'live', confirm: 'LIVE', code }),
   create: (form) => call('/admin/users', form),

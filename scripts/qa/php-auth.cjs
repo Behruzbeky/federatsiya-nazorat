@@ -31,7 +31,7 @@ const sql = (q) => execFileSync(MYSQL, ['-ufn', '-pfnpass', '-h127.0.0.1', '-P33
   fs.copyFileSync(path.join(ROOT, 'server/php/app.php'), path.join(dir, 'app.php'));
   fs.writeFileSync(path.join(dir, 'orgs.json'), execFileSync(process.execPath, [path.join(ROOT, 'scripts/orgs.mjs')]));
   fs.writeFileSync(path.join(dir, 'config.php'), `<?php return ['db_host' => '127.0.0.1;port=3307', 'db_name' => 'fn_test', 'db_user' => 'fn', 'db_pass' => 'fnpass', 'totp_key' => '${crypto.randomBytes(32).toString('base64')}', 'audit_key' => '${AUDIT}', 'setup_token' => '${TOKEN}', 'mail_off' => true, 'mail_dir' => '${MAILDIR.replace(/\\/g, '/')}'];`);
-  sql('DROP TABLE IF EXISTS fn_devices, fn_sessions, fn_attempts, fn_audit, fn_users, fn_meta, fn_state, fn_state_history, fn_rows, fn_rows_hist, fn_events, fn_requests');
+  sql('DROP TABLE IF EXISTS fn_devices, fn_sessions, fn_attempts, fn_audit, fn_users, fn_meta, fn_state, fn_state_history, fn_rows, fn_rows_hist, fn_events, fn_requests, fn_logins');
   const srv = spawn(PHP, ['-S', `localhost:${PORT}`, '-t', ROOT, path.join(__dirname, 'php-router.php')], { env: { ...process.env, FN_APP_DIR: dir }, stdio: ['ignore', 'ignore', 'pipe'] });
   let phpErr = ''; srv.stderr.on('data', (d) => { const s = String(d); if (process.env.PHPLOG) process.stderr.write(s); if (/Fatal|Warning|Notice|Deprecated|fn api/.test(s)) phpErr += s; });
   await new Promise((r) => setTimeout(r, 900));
@@ -280,6 +280,14 @@ const sql = (q) => execFileSync(MYSQL, ['-ufn', '-pfnpass', '-h127.0.0.1', '-P33
       await p.evaluate(() => { location.hash = '#/settings'; }); await p.waitForSelector('#accounts .tbl'); await p.waitForTimeout(500);
       await p.locator('#accounts').screenshot({ path: path.join(process.env.SHOTS, 'requests.png') });
     }
+    // sign-in journal: every attempt with address and browser, one week kept
+    sql("INSERT INTO fn_logins (at, user_id, email, event, ip, ua) VALUES (DATE_SUB(UTC_TIMESTAMP(), INTERVAL 8 DAY), NULL, 'old@x.uz', 'unknown', '1.2.3.4', 'x')");
+    const lgR = await fetch(BASE + '/api/admin/logins', { headers: withC(ac) }); const lg = await lgR.json();
+    const evs = new Set(lg.rows.map((r) => r.event));
+    ok(lgR.status === 200 && lg.keep_days === 7 && evs.has('ok') && evs.has('bad_password') && lg.rows.every((r) => r.ip && 'ua' in r), 'sign-in journal: successful and failed sign-ins with address and browser');
+    ok(!lg.rows.some((r) => r.email === 'old@x.uz') && sql("SELECT COUNT(*) FROM fn_logins WHERE at < DATE_SUB(UTC_TIMESTAMP(), INTERVAL 7 DAY)").trim() === '0', 'sign-in journal: entries older than a week are removed');
+    ok(lg.online.some((r) => r.email === 'admin@nazorat.test'), 'sign-in journal: who is in the system now');
+    ok((await fetch(BASE + '/api/admin/logins')).status === 401, 'sign-in journal only for a signed-in administrator');
     const bk = await fetch(BASE + '/api/admin/backup', { headers: withC(ac) }); const bj = await bk.json();
     ok(bk.status === 200 && Array.isArray(bj.fn_rows) && bj.fn_users.length > 0 && !JSON.stringify(bj).match(/pw_hash|argon2|totp|mail_code/), 'backup: all working data, no passwords or keys');
     ok((await fetch(BASE + '/api/admin/backup')).status === 401, 'backup only for a signed-in administrator');
@@ -295,6 +303,9 @@ const sql = (q) => execFileSync(MYSQL, ['-ufn', '-pfnpass', '-h127.0.0.1', '-P33
     // ids follow the order of the file: the societies in use are listed in their own order, so they get their own ids
     await p.goto(BASE + '/'); await p.waitForSelector('[name=email]'); await creds('admin@nazorat.test', 'Bosh-Nazorat-2026x'); await p.waitForSelector('.page');
     await p.evaluate(() => { location.hash = '#/settings'; }); await p.waitForSelector('#orgsDir [data-od=choose]');
+    await p.click('[data-acc=logins]'); await p.waitForSelector('#lgTbl tbody tr');
+    ok((await p.locator('#drawer').innerText()).includes('Журнал входов') && await p.locator('#lgTbl tbody tr').count() > 1, 'administrator sees the sign-in journal in settings');
+    await p.evaluate(() => document.querySelector('[data-acc=close], .drawer-close')?.click()); await p.keyboard.press('Escape');
     await p.setInputFiles('#odFile', { name: 'orgs.csv', mimeType: 'text/csv', buffer: Buffer.from(csv) });
     await p.waitForSelector('#orgsDir .tbl');
     const pv = await p.locator('#orgsDir').innerText();
@@ -320,7 +331,7 @@ const sql = (q) => execFileSync(MYSQL, ['-ufn', '-pfnpass', '-h127.0.0.1', '-P33
     sql(`UPDATE fn_meta SET v = '3' WHERE k = 'schema'`);
     await p.evaluate(() => fetch('/api/health'));
     ok(sql("SELECT org FROM fn_rows WHERE tbl = 'members' AND id = 'M-old1'").trim() === 'R10-S1' && sql("SELECT COUNT(*) FROM fn_events WHERE text = 'Old entry'").trim() === '1'
-      && sql("SELECT v FROM fn_meta WHERE k = 'schema'").trim() === '7', 'records of the earlier storage are carried over on upgrade');
+      && sql("SELECT v FROM fn_meta WHERE k = 'schema'").trim() === '8', 'records of the earlier storage are carried over on upgrade');
   } finally { await b.close(); srv.kill(); fs.rmSync(dir, { recursive: true, force: true }); }
   console.log(fails.length ? `\n${fails.length} FAILED` : '\nall passed'); process.exit(fails.length ? 1 : 0);
 })();

@@ -9,7 +9,8 @@
 // Every state-changing request needs the X-FN header (a cross-site page cannot send it without CORS, which we never allow).
 declare(strict_types=1);
 
-const FN_SCHEMA = 7;
+const FN_SCHEMA = 8;
+const LOGIN_KEEP = 604800; // the sign-in journal keeps one week
 const CODE_TTL = 600;        // a sign-in code sent by e-mail works for 10 min
 const DEVICE_TTL = 31536000; // a device that passed the e-mailed code once is not asked again for a year
 const TEMP_TTL = 259200;     // a temporary password works for 72 h, then the administrator issues a new one
@@ -90,6 +91,9 @@ function migrate(PDO $pdo): void {
   // devices a person chose to remember: the code is not asked there for 30 days; a password change or reset forgets them all
   $pdo->exec("CREATE TABLE IF NOT EXISTS fn_devices (id CHAR(64) PRIMARY KEY, user_id INT NOT NULL, cred_ver INT NOT NULL, created_at DATETIME NOT NULL, expires DATETIME NOT NULL,
     ua VARCHAR(200) NOT NULL, INDEX (user_id), FOREIGN KEY (user_id) REFERENCES fn_users(id) ON DELETE CASCADE) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+  // every sign-in attempt, kept one week: who, when, from which address and browser, and how it ended
+  $pdo->exec("CREATE TABLE IF NOT EXISTS fn_logins (id BIGINT AUTO_INCREMENT PRIMARY KEY, at DATETIME NOT NULL, user_id INT NULL, email VARCHAR(190) NOT NULL,
+    event VARCHAR(16) NOT NULL, ip VARCHAR(45) NOT NULL, ua VARCHAR(255) NOT NULL, INDEX (at), INDEX (user_id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
   if ($v > 0 && $v < 4) migrate_records($pdo);
   $pdo->exec("INSERT INTO fn_meta (k, v) VALUES ('schema', '" . FN_SCHEMA . "') ON DUPLICATE KEY UPDATE v = VALUES(v)");
 }
@@ -126,6 +130,12 @@ function lock_user(int $id): array { $u = q('SELECT * FROM fn_users WHERE id = ?
 
 function ip(): string { return substr((string)($_SERVER['REMOTE_ADDR'] ?? ''), 0, 45); }
 function now(): string { return gmdate('Y-m-d H:i:s'); }
+
+/** One line of the sign-in journal; lines older than a week are removed as new ones come. */
+function login_log(?int $uid, string $email, string $event): void {
+  q('INSERT INTO fn_logins (at, user_id, email, event, ip, ua) VALUES (?,?,?,?,?,?)', [now(), $uid, mb_substr($email, 0, 190), $event, ip(), mb_substr((string)($_SERVER['HTTP_USER_AGENT'] ?? ''), 0, 255)]);
+  q('DELETE FROM fn_logins WHERE at < ?', [gmdate('Y-m-d H:i:s', time() - LOGIN_KEEP)]);
+}
 
 /** Append-only audit trail; each entry carries an HMAC over the previous one, so edits or deletions show. */
 function audit(?int $uid, string $kind, ?string $object = null, ?string $basis = null): void {
@@ -598,7 +608,7 @@ try {
   if ($method === 'POST' && $path === '/login') {
     $email = strtolower(trim((string)($body['email'] ?? ''))); $pw = (string)($body['password'] ?? '');
     q('DELETE FROM fn_attempts WHERE at < ?', [gmdate('Y-m-d H:i:s', time() - 900)]);
-    if ((int)q('SELECT COUNT(*) FROM fn_attempts WHERE ip = ?', [ip()])->fetchColumn() >= 20) fail(429, 'rate');
+    if ((int)q('SELECT COUNT(*) FROM fn_attempts WHERE ip = ?', [ip()])->fetchColumn() >= 20) { login_log(null, $email, 'blocked'); fail(429, 'rate'); }
     // sessions nobody will come back to (closed tab, expired) are cleared here rather than kept forever
     q("DELETE FROM fn_sessions WHERE created_at < ? OR last_seen < ? OR (stage <> 'full' AND created_at < ?)", [gmdate('Y-m-d H:i:s', time() - ABSOLUTE), gmdate('Y-m-d H:i:s', time() - IDLE), gmdate('Y-m-d H:i:s', time() - PW_STAGE)]);
     $u = q('SELECT * FROM fn_users WHERE email = ?', [$email])->fetch();
@@ -606,8 +616,9 @@ try {
     if ($u && $u['locked_until'] && strtotime($u['locked_until'] . ' UTC') <= time()) { q('UPDATE fn_users SET fails = 0, locked_until = NULL WHERE id = ? AND locked_until = ?', [$u['id'], $u['locked_until']]); $u['fails'] = 0; $u['locked_until'] = null; }
     // same work whether or not the e-mail exists, so timing does not reveal accounts
     $ok = password_verify($pw, $u['pw_hash'] ?? dummy_hash());
-    if ($u && $u['locked_until'] && strtotime($u['locked_until'] . ' UTC') > time()) fail(429, 'rate');
+    if ($u && $u['locked_until'] && strtotime($u['locked_until'] . ' UTC') > time()) { login_log((int)$u['id'], $email, 'locked'); fail(429, 'rate'); }
     if (!$u || !$ok) {
+      login_log($u ? (int)$u['id'] : null, $email, $u ? 'bad_password' : 'unknown');
       q('INSERT INTO fn_attempts (ip, at) VALUES (?, ?)', [ip(), now()]);
       if ($u) {
         q('UPDATE fn_users SET fails = fails + 1, locked_until = IF(fails >= 5, ?, locked_until) WHERE id = ?', [gmdate('Y-m-d H:i:s', time() + 900), $u['id']]);
@@ -615,8 +626,8 @@ try {
       }
       fail(400, 'invalid_credentials');
     }
-    if (!$u['active']) fail(403, 'no_profile');
-    if ($u['must_change'] && $u['temp_until'] && strtotime($u['temp_until'] . ' UTC') < time()) fail(403, 'temp_expired');
+    if (!$u['active']) { login_log((int)$u['id'], $email, 'off'); fail(403, 'no_profile'); }
+    if ($u['must_change'] && $u['temp_until'] && strtotime($u['temp_until'] . ' UTC') < time()) { login_log((int)$u['id'], $email, 'temp_expired'); fail(403, 'temp_expired'); }
     $r = tx(function () use ($u) {
       $now = lock_user((int)$u['id']);
       // the password was checked against $u; if an administrator reset it meanwhile, this sign-in does not count
@@ -626,9 +637,11 @@ try {
         new_session((int)$u['id'], 'full', (int)$now['cred_ver']);
         q('UPDATE fn_users SET last_login = ? WHERE id = ?', [now(), $u['id']]);
         audit((int)$u['id'], 'auth.login', $u['email'], $now['role'] === 'admin' ? 'Parol bilan' : 'Tanish qurilma');
+        login_log((int)$u['id'], $u['email'], 'ok');
         return ['step' => 'done'];
       }
       $sid = new_session((int)$u['id'], 'password', (int)$now['cred_ver']);
+      login_log((int)$u['id'], $u['email'], 'code_asked');
       return ['step' => 'code', 'mailed' => send_code($now, $sid, true) === 'sent', 'app' => $now['totp'] !== null, 'to' => mask_email($u['email'])];
     });
     out(200, $r);
@@ -664,6 +677,7 @@ try {
       elseif (!$byMail && $u['totp_pending'] !== null) { $p = explode(':', (string)unseal($u['totp_pending']), 2); if (count($p) === 2 && hash_equals($p[0], $s['sid'])) $secret = $p[1]; }
       $step = $byMail ? (int)$u['totp_step'] : (($secret !== null && preg_match('/^\d{6}$/', $code)) ? totp_match($secret, $code, (int)$u['totp_step']) : 0);
       if (!$byMail && !$step) {
+        login_log((int)$u['id'], $u['email'], 'bad_code');
         q('INSERT INTO fn_attempts (ip, at) VALUES (?, ?)', [ip(), now()]);
         // 5 wrong codes on one account, across all its sessions: locked for 15 min, every session closed
         if ((int)$u['mfa_fails'] + 1 >= 5) {
@@ -681,6 +695,7 @@ try {
       remember_device((int)$u['id'], (int)$u['cred_ver']); // the code is asked once per device
       if ($enrolling) audit((int)$u['id'], 'auth.2fa_enrolled', $u['email'], 'Ikki bosqichli himoya ulandi');
       audit((int)$u['id'], 'auth.login', $u['email']);
+      login_log((int)$u['id'], $u['email'], 'ok_code');
       return 'ok';
     });
     if ($r === 'rate') { cookie('', 0); fail(429, 'rate'); }
@@ -858,7 +873,7 @@ try {
 
   if ($method === 'POST' && $path === '/logout') {
     $s = session();
-    if ($s) tx(function () use ($s) { q('DELETE FROM fn_sessions WHERE id = ?', [$s['sid']]); if ($s['stage'] === 'full') audit((int)$s['id'], 'auth.logout', $s['email']); });
+    if ($s) tx(function () use ($s) { q('DELETE FROM fn_sessions WHERE id = ?', [$s['sid']]); if ($s['stage'] === 'full') { audit((int)$s['id'], 'auth.logout', $s['email']); login_log((int)$s['id'], $s['email'], 'logout'); } });
     cookie('', 0);
     out(200, ['ok' => true]);
   }
@@ -890,6 +905,13 @@ try {
         $prev = $r['hash']; $n++;
       }
       out(200, ['ok' => $bad === null, 'checked' => $n, 'first_bad' => $bad]);
+    }
+    // the sign-in journal of the last week, and who is in the system right now
+    if ($method === 'GET' && $path === '/admin/logins') {
+      q('DELETE FROM fn_logins WHERE at < ?', [gmdate('Y-m-d H:i:s', time() - LOGIN_KEEP)]);
+      $rows = q('SELECT l.at, l.email, l.event, l.ip, l.ua, u.full_name, u.role FROM fn_logins l LEFT JOIN fn_users u ON u.id = l.user_id ORDER BY l.id DESC LIMIT 3000')->fetchAll();
+      $online = q("SELECT u.full_name, u.email, u.role, s.ip, s.ua, s.created_at, s.last_seen FROM fn_sessions s JOIN fn_users u ON u.id = s.user_id WHERE s.stage = 'full' AND s.last_seen >= ? ORDER BY s.last_seen DESC", [gmdate('Y-m-d H:i:s', time() - IDLE)])->fetchAll();
+      out(200, ['keep_days' => LOGIN_KEEP / 86400, 'rows' => $rows, 'online' => $online]);
     }
     if ($method === 'GET' && $path === '/admin/audit') out(200, q('SELECT a.id, a.at, a.kind, a.object, a.basis, a.ip, u.full_name FROM fn_audit a LEFT JOIN fn_users u ON u.id = a.user_id ORDER BY a.id DESC LIMIT 300')->fetchAll());
     if ($method === 'POST' && $path === '/admin/users') {
