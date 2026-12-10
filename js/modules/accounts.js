@@ -12,9 +12,11 @@ const scopeOptions = (kind) => (kind === 'region' ? REGIONS : kind === 'society'
 const errKey = { email_exists: 'acc_errExists', bad_email: 'acc_errEmail', bad_name: 'acc_errName', bad_scope: 'acc_errScope', not_self: 'acc_errSelf', last_admin: 'acc_errLastAdmin', mfa_required: 'err_mfa', already_live: 'ds_live', already_decided: 'rq_errDecided', bad_role: 'acc_errScope' };
 /** A dangerous action asks for a fresh code from the administrator's own phone app. */
 function askCode(run) {
-  drawer(t('acc_codeTitle'), `<form id="accCode" autocomplete="off"><label class="field"><span>${esc(t('acc_code'))}</span><input name="code" required inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code"></label>
+  drawer(t('acc_codeTitle'), `<form id="accCode" autocomplete="off"><p class="muted small" id="accCodeTo">…</p><label class="field"><span>${esc(t('acc_code'))}</span><input name="code" required inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code"></label>
     <button class="btn primary" type="submit">${esc(t('save'))}</button></form>`);
   const f = document.getElementById('accCode'); f.elements.code.focus();
+  api.sendCode().then((r) => { const el = document.getElementById('accCodeTo'); if (el) el.textContent = t(r.mailed ? 'code_sent' : 'code_notSent', { to: r.to }); })
+    .catch(() => { const el = document.getElementById('accCodeTo'); if (el) el.textContent = t('code_wait'); });
   f.onsubmit = async (e) => {
     e.preventDefault(); const b = f.querySelector('button'); if (b.disabled) return; b.disabled = true;
     try { await run(f.elements.code.value.trim()); } catch (err) { b.disabled = false; toast(t(errKey[err.code] || 'err_server'), 'bad'); }
@@ -23,7 +25,7 @@ function askCode(run) {
 
 let api = null;
 export async function mount(box) {
-  api ||= (await import('../auth.js')).admin;
+  const authMod = await import('../auth.js'); api ||= { ...authMod.admin, sendCode: authMod.sendCode };
   let reqs = [];
   const draw = async () => {
     let users;
@@ -58,14 +60,12 @@ export async function mount(box) {
       <p><button class="btn ghost sm" type="button" data-acc="journal">${esc(t('acc_journal'))}</button></p>`)
       + card(t('ds_title'), LIVE ? `<p><span class="pill ok"><i></i>${esc(t('ds_live'))}</span></p>` : `<p>${esc(t('ds_demo'))}</p>
         <form id="goLive" class="acc-form" autocomplete="off"><label class="field"><span>${esc(t('ds_type', { w: t('ds_word') }))}</span><input name="w" required spellcheck="false"></label>
-        <label class="field"><span>${esc(t('acc_code'))}</span><input name="code" required inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code"></label>
         <button class="btn danger" type="submit">${esc(t('ds_go'))}</button></form>`);
     const gl = box.querySelector('#goLive');
     if (gl) gl.onsubmit = async (e) => {
       e.preventDefault();
       if (gl.elements.w.value.trim().toUpperCase() !== t('ds_word').toUpperCase()) { gl.elements.w.focus(); return; }
-      gl.querySelector('button').disabled = true;
-      try { await api.goLive(gl.elements.code.value.trim()); toast(t('ds_done')); setTimeout(() => location.reload(), 1500); } catch (err) { gl.querySelector('button').disabled = false; toast(t(errKey[err.code] || 'err_server'), 'bad'); }
+      askCode(async (code) => { await api.goLive(code); toast(t('ds_done')); setTimeout(() => location.reload(), 1500); });
     };
     const f = box.querySelector('#accNew');
     const syncScope = () => { const kind = KIND[f.elements.role.value]; const wrap = box.querySelector('#accScope');

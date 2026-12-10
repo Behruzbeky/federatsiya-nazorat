@@ -17,13 +17,17 @@ async function call(path, body) {
 }
 
 export const aal = () => (full ? 'aal2' : 'aal1');
-export async function signIn(email, password) { full = false; return { step: (await call('/login', { email, password })).step }; }
+/** { step: 'done' } on a remembered device, else { step: 'code', mailed, app, to }: the code went to the e-mail (or comes from the phone app). */
+export async function signIn(email, password) { full = false; const r = await call('/login', { email, password }); if (r.step === 'done') full = true; return r; }
+export const resend = () => call('/mfa/resend', {});
+/** A code by e-mail to confirm a dangerous action (full session). */
+export const sendCode = () => call('/mfa/send', {});
 export async function enroll() {
   const { secret, uri } = await call('/mfa/enroll', {});
   const q = qrcode(0, 'M'); q.addData(uri); q.make();
   return { factorId: 'totp', secret, qr: 'data:image/svg+xml;utf-8,' + encodeURIComponent(q.createSvgTag({ cellSize: 4, margin: 2, scalable: true })) };
 }
-export async function verify(factorId, code) { await call('/mfa/verify', { code }); full = true; }
+export async function verify(code, remember) { await call('/mfa/verify', { code, remember: !!remember }); full = true; }
 export async function changePassword(password) { await call('/password', { password }); }
 /** Reopening the page: the cookie may still hold a full session. */
 export async function refresh() { await call('/me'); full = true; }

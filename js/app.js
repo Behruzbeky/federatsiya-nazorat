@@ -49,7 +49,7 @@ function wireLogin() {
    temporary one is still in use -> role and scope from the profile in the database. */
 let auth = null; // the auth module, loaded only in server mode
 const errText = (e) => t({ invalid_credentials: 'err_invalid', invalid_grant: 'err_invalid', rate: 'err_rate', network: 'err_network',
-  mfa_verification_failed: 'err_mfa', mfa: 'err_mfa', weak_password: 'pwRules', same_password: 'err_samePw', no_profile: 'err_noprofile', user_banned: 'err_noprofile', no_session: 'sessionLost', temp_expired: 'err_tempExpired',
+  mfa_verification_failed: 'err_mfa', mfa: 'err_mfa', weak_password: 'pwRules', same_password: 'err_samePw', no_profile: 'err_noprofile', user_banned: 'err_noprofile', no_session: 'sessionLost', temp_expired: 'err_tempExpired', wait: 'code_wait',
   bad_email: 'acc_errEmail', bad_name: 'acc_errName', bad_phone: 'rq_errPhone', bad_org: 'rq_errOrg' }[e && e.code] || 'err_server');
 function roleFromProfile(p) {
   const tpl = ROLES.find((r) => r.id === p.role && r.id !== 'overview');
@@ -81,6 +81,16 @@ const stepRequest = () => loginStep(`<h3 class="lg-h">${esc(t('rq_link'))}</h3><
   <input name="website" tabindex="-1" autocomplete="off" aria-hidden="true" style="position:absolute;left:-9999px;width:1px;height:1px">
   <button class="btn primary block" type="submit">${esc(t('rq_send'))}</button>
   <button class="btn ghost block sm" type="button" data-auth="cancel">${esc(t('back'))}</button>`);
+// second step: the code sent to the e-mail (or, for whoever connected it, the code of the phone app)
+function stepCode(st) {
+  loginStep(`<h3 class="lg-h">${esc(t('otpTitle'))}</h3>
+    <p class="muted small">${esc(st.mailed ? t('code_sent', { to: st.to }) : t('code_notSent'))}${st.app ? ' ' + esc(t('code_orApp')) : ''}</p>
+    <label class="field"><span>${esc(t('mfaCode'))}</span><input name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required></label>
+    <label style="display:flex;gap:8px;align-items:center;margin:2px 0 10px"><input type="checkbox" name="remember" checked> <span class="small">${esc(t('code_remember'))}</span></label>
+    <button class="btn primary block" type="submit">${esc(t('next'))}</button>
+    <button class="btn ghost block sm" type="button" data-auth="resend">${esc(t('code_resend'))}</button>
+    <button class="btn ghost block sm" type="button" data-auth="cancel">${esc(t('back'))}</button>`);
+}
 function stepMfa(state, extra = {}) {
   const enrol = state.step === 'enroll';
   loginStep(`<h3 class="lg-h">${esc(t(enrol ? 'mfaEnrollTitle' : 'otpTitle'))}</h3>
@@ -105,12 +115,14 @@ async function finishLogin(restored) {
   enter(role, restored);
 }
 let flow = { step: 'creds' };
-const renderFlow = () => (flow.step === 'pw' ? stepNewPw() : flow.step === 'creds' ? stepCreds() : flow.step === 'request' ? stepRequest() : stepMfa(flow, flow));
+const renderFlow = () => (flow.step === 'pw' ? stepNewPw() : flow.step === 'creds' ? stepCreds() : flow.step === 'request' ? stepRequest() : flow.step === 'code' ? stepCode(flow) : stepMfa(flow, flow));
 function serverLogin() {
   const f = $('#loginForm'); f.dataset.server = '1';
   stepCreds();
   f.addEventListener('click', (e) => {
     if (e.target.closest('[data-auth=request]')) { flow = { step: 'request' }; stepRequest(); return; }
+    const rs = e.target.closest('[data-auth=resend]');
+    if (rs && !rs.disabled) { rs.disabled = true; auth.resend().then((r) => toast(t(r.mailed ? 'code_sent' : 'code_notSent', { to: r.to }))).catch((err) => showErr(err)).finally(() => setTimeout(() => { rs.disabled = false; }, 60e3)); return; }
     if (e.target.closest('[data-auth=cancel]')) { if (flow.step !== 'request') Promise.resolve(auth?.signOut()).catch(() => {}); flow = { step: 'creds' }; stepCreds(); }
   });
   f.addEventListener('submit', async (event) => {
@@ -126,10 +138,9 @@ function serverLogin() {
       } else if (flow.step === 'creds') {
         const st = await auth.signIn(v.email.trim(), v.password);
         if (st.step === 'done') return await finishLogin(false);
-        flow = st.step === 'enroll' ? { ...st, ...(await auth.enroll()) } : st;
-        stepMfa(flow, flow);
-      } else if (flow.step === 'enroll' || flow.step === 'challenge') {
-        await auth.verify(flow.factorId, v.code.trim());
+        flow = st; stepCode(flow);
+      } else if (flow.step === 'code') {
+        await auth.verify(v.code.trim(), !!v.remember);
         await finishLogin(false);
       } else if (flow.step === 'pw') {
         if (v.pw1 !== v.pw2) { busy(false); return showErr(t('pwMismatch')); }

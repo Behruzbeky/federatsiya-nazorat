@@ -9,7 +9,9 @@
 // Every state-changing request needs the X-FN header (a cross-site page cannot send it without CORS, which we never allow).
 declare(strict_types=1);
 
-const FN_SCHEMA = 6;
+const FN_SCHEMA = 7;
+const CODE_TTL = 600;        // a sign-in code sent by e-mail works for 10 min
+const DEVICE_TTL = 2592000;  // a remembered device skips the code for 30 days
 const TEMP_TTL = 259200;     // a temporary password works for 72 h, then the administrator issues a new one
 const IDLE = 1800;            // 30 min without requests ends the session
 const ABSOLUTE = 43200;       // 12 h at most
@@ -81,6 +83,13 @@ function migrate(PDO $pdo): void {
     INDEX (status), INDEX (email), INDEX (ip, at)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
   if (!$pdo->query("SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'fn_users' AND COLUMN_NAME = 'temp_until'")->fetchColumn())
     $pdo->exec("ALTER TABLE fn_users ADD COLUMN temp_until DATETIME NULL");
+  // second step by e-mail: one code at a time per account, bound to the sign-in it was sent for
+  foreach (['mail_code' => 'CHAR(64) NULL', 'mail_code_until' => 'DATETIME NULL', 'mail_code_sent' => 'DATETIME NULL', 'mail_code_n' => 'INT NOT NULL DEFAULT 0'] as $col => $type)
+    if (!$pdo->query("SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'fn_users' AND COLUMN_NAME = '$col'")->fetchColumn())
+      $pdo->exec("ALTER TABLE fn_users ADD COLUMN $col $type");
+  // devices a person chose to remember: the code is not asked there for 30 days; a password change or reset forgets them all
+  $pdo->exec("CREATE TABLE IF NOT EXISTS fn_devices (id CHAR(64) PRIMARY KEY, user_id INT NOT NULL, cred_ver INT NOT NULL, created_at DATETIME NOT NULL, expires DATETIME NOT NULL,
+    ua VARCHAR(200) NOT NULL, INDEX (user_id), FOREIGN KEY (user_id) REFERENCES fn_users(id) ON DELETE CASCADE) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
   if ($v > 0 && $v < 4) migrate_records($pdo);
   $pdo->exec("INSERT INTO fn_meta (k, v) VALUES ('schema', '" . FN_SCHEMA . "') ON DUPLICATE KEY UPDATE v = VALUES(v)");
 }
@@ -177,9 +186,52 @@ function pw_ok(string $pw): bool {
 function fresh_mfa(array $a, $code): void {
   if (!is_string($code) || !preg_match('/^\d{6}$/', $code)) fail(403, 'mfa_required');
   $u = lock_user((int)$a['id']);
+  if (mail_code_ok($u, $a['sid'], $code)) { q('UPDATE fn_users SET mfa_fails = 0 WHERE id = ?', [$u['id']]); return; }
   $step = $u['totp'] !== null ? totp_match(unseal($u['totp']), $code, (int)$u['totp_step']) : 0;
-  if (!$step) fail(403, 'mfa_required');
+  if (!$step) {
+    // wrong codes are counted (kept even though the request fails): after 5 the e-mailed code is void
+    q('UPDATE fn_users SET mail_code = IF(mfa_fails >= 4, NULL, mail_code), mfa_fails = IF(mfa_fails >= 4, 0, mfa_fails + 1) WHERE id = ?', [$u['id']]);
+    if (db()->inTransaction()) db()->commit();
+    fail(403, 'mfa_required');
+  }
   q('UPDATE fn_users SET totp_step = ? WHERE id = ?', [$step, $u['id']]); // the same code never works twice
+}
+function code_hash(string $sid, string $code): string { global $CFG; return hash_hmac('sha256', $sid . ':' . $code, (string)$CFG['audit_key']); }
+/** The e-mailed code of this session, used once; the caller holds the user row locked. */
+function mail_code_ok(array $u, string $sid, string $code): bool {
+  if (!$u['mail_code'] || !$u['mail_code_until'] || strtotime($u['mail_code_until'] . ' UTC') < time() || !preg_match('/^\d{6}$/', $code)) return false;
+  if (!hash_equals($u['mail_code'], code_hash($sid, $code))) return false;
+  q('UPDATE fn_users SET mail_code = NULL, mail_code_until = NULL WHERE id = ?', [$u['id']]);
+  return true;
+}
+/** Send a fresh code for this session (the caller holds the user row locked). 'wait' within a minute of the last one. */
+function send_code(array $u, string $sid, bool $first): string {
+  if (!$first && $u['mail_code_sent'] && strtotime($u['mail_code_sent'] . ' UTC') > time() - 60) return 'wait';
+  if (!$first && (int)$u['mail_code_n'] >= 5) return 'wait';
+  $code = str_pad((string)random_int(0, 999999), 6, '0', STR_PAD_LEFT);
+  q('UPDATE fn_users SET mail_code = ?, mail_code_until = ?, mail_code_sent = ?, mail_code_n = ? WHERE id = ?',
+    [code_hash($sid, $code), gmdate('Y-m-d H:i:s', time() + CODE_TTL), now(), $first ? 0 : (int)$u['mail_code_n'] + 1, $u['id']]);
+  return send_mail($u['email'], 'Federatsiya Nazorat: kod ' . $code, "Kod / Код: $code\n\nFederatsiya Nazorat tizimiga kirish yoki amalni tasdiqlash kodi. 10 daqiqa amal qiladi.\n"
+    . "Код для входа в Federatsiya Nazorat или подтверждения действия. Действует 10 минут.\n\n"
+    . "Agar bu siz boʻlmasangiz, parolingizni almashtiring va administratorga xabar bering.\nЕсли это были не вы, смените пароль и сообщите администратору.\n") ? 'sent' : 'failed';
+}
+function mask_email(string $e): string { [$a, $d] = array_pad(explode('@', $e, 2), 2, ''); return mb_substr($a, 0, 2) . str_repeat('•', max(1, min(6, mb_strlen($a) - 2))) . '@' . $d; }
+function device_cookie(string $value, int $ttl): void {
+  setcookie('fn_dev', $value, ['expires' => $ttl ? time() + $ttl : time() - 3600, 'path' => '/api/', 'secure' => true, 'httponly' => true, 'samesite' => 'Strict']);
+}
+/** This browser was remembered by this person, and nothing about the account changed since. */
+function device_known(array $u): bool {
+  $tok = $_COOKIE['fn_dev'] ?? '';
+  if (!preg_match('/^[0-9a-f]{64}$/', $tok)) return false;
+  $d = q('SELECT * FROM fn_devices WHERE id = ? AND user_id = ?', [hash('sha256', $tok), $u['id']])->fetch();
+  return $d && (int)$d['cred_ver'] === (int)$u['cred_ver'] && strtotime($d['expires'] . ' UTC') > time() && !$u['must_change'];
+}
+function remember_device(int $uid, int $credVer): void {
+  $tok = bin2hex(random_bytes(32));
+  q('DELETE FROM fn_devices WHERE user_id = ? AND (expires < ? OR cred_ver <> ?)', [$uid, now(), $credVer]);
+  q('INSERT INTO fn_devices (id, user_id, cred_ver, created_at, expires, ua) VALUES (?,?,?,?,?,?)',
+    [hash('sha256', $tok), $uid, $credVer, now(), gmdate('Y-m-d H:i:s', time() + DEVICE_TTL), substr((string)($_SERVER['HTTP_USER_AGENT'] ?? ''), 0, 200)]);
+  device_cookie($tok, DEVICE_TTL);
 }
 /** The organisation list published with the site (orgs.json next to app.php): unknown ids are refused. */
 function org_known(string $id): bool {
@@ -192,11 +244,12 @@ function org_known(string $id): bool {
 function cookie(string $value, int $ttl): void {
   setcookie('fn_sid', $value, ['expires' => $ttl ? time() + $ttl : time() - 3600, 'path' => '/api/', 'secure' => true, 'httponly' => true, 'samesite' => 'Strict']);
 }
-function new_session(int $uid, string $stage, int $credVer): void {
-  $tok = bin2hex(random_bytes(32));
+function new_session(int $uid, string $stage, int $credVer): string {
+  $tok = bin2hex(random_bytes(32)); $sid = hash('sha256', $tok);
   q('INSERT INTO fn_sessions (id, user_id, stage, created_at, last_seen, ip, ua, cred_ver) VALUES (?,?,?,?,?,?,?,?)',
-    [hash('sha256', $tok), $uid, $stage, now(), now(), ip(), substr((string)($_SERVER['HTTP_USER_AGENT'] ?? ''), 0, 200), $credVer]);
+    [$sid, $uid, $stage, now(), now(), ip(), substr((string)($_SERVER['HTTP_USER_AGENT'] ?? ''), 0, 200), $credVer]);
   cookie($tok, ABSOLUTE);
+  return $sid;
 }
 /** The current session joined with its user, or null. Expired sessions are removed. */
 function session(): ?array {
@@ -442,7 +495,11 @@ function account_fields(array $b): array {
 /** Plain-text e-mail through the hosting's mail(); false when it could not be handed over (the administrator then passes it on himself). */
 function send_mail(string $to, string $subject, string $text): bool {
   global $CFG;
-  if (!empty($CFG['mail_off']) || !filter_var($to, FILTER_VALIDATE_EMAIL) || preg_match('/[\r\n]/', $to)) return false;
+  if ((!empty($CFG['mail_off']) && empty($CFG['mail_dir'])) || !filter_var($to, FILTER_VALIDATE_EMAIL) || preg_match('/[\r\n]/', $to)) return false;
+  if (!empty($CFG['mail_dir'])) { // test servers: the message is written to a folder instead of being sent
+    file_put_contents($CFG['mail_dir'] . '/' . sprintf('%.6f', microtime(true)) . '-' . bin2hex(random_bytes(3)) . '.txt', "To: $to\nSubject: $subject\n\n$text");
+    return true;
+  }
   $from = (string)($CFG['mail_from'] ?? ('noreply@' . preg_replace('/[^a-z0-9.\-]/i', '', (string)($_SERVER['HTTP_HOST'] ?? 'localhost'))));
   if (!filter_var($from, FILTER_VALIDATE_EMAIL)) return false;
   $h = ['From: Federatsiya Nazorat <' . $from . '>', 'MIME-Version: 1.0', 'Content-Type: text/plain; charset=UTF-8', 'Content-Transfer-Encoding: 8bit', 'Auto-Submitted: auto-generated'];
@@ -463,9 +520,9 @@ function create_account(array $f, int $by, string $basis): string {
 function temp_mail(string $email, string $name, string $pw): bool {
   $url = site_url();
   return send_mail($email, 'Federatsiya Nazorat: kirish / вход', "Assalomu alaykum, $name!\n\nFederatsiya Nazorat tizimiga kirish ochildi.\nManzil: $url\nLogin: $email\nVaqtinchalik parol: $pw\n\n"
-    . "Parol 72 soat amal qiladi. Birinchi kirishda telefoningizga autentifikator ilovasini ulaysiz va oʻz parolingizni oʻrnatasiz.\n\n---\n\n"
+    . "Parol 72 soat amal qiladi. Kirishda pochtangizga 6 xonali kod keladi; birinchi kirishda oʻz parolingizni oʻrnatasiz.\n\n---\n\n"
     . "Здравствуйте, $name!\n\nВам открыт доступ к системе Federatsiya Nazorat.\nАдрес: $url\nЛогин: $email\nВременный пароль: $pw\n\n"
-    . "Пароль действует 72 часа. При первом входе вы подключите приложение-аутентификатор на телефоне и зададите свой пароль.\n\nAgar siz soʻrov yubormagan boʻlsangiz, bu xatni eʼtiborsiz qoldiring. / Если вы не отправляли заявку, просто проигнорируйте это письмо.\n");
+    . "Пароль действует 72 часа. При входе на почту придёт 6-значный код; при первом входе вы зададите свой пароль.\n\nAgar siz soʻrov yubormagan boʻlsangiz, bu xatni eʼtiborsiz qoldiring. / Если вы не отправляли заявку, просто проигнорируйте это письмо.\n");
 }
 function public_request(array $r): array {
   return ['id' => (int)$r['id'], 'at' => $r['at'], 'email' => $r['email'], 'full_name' => $r['full_name'], 'phone' => $r['phone'], 'org' => $r['org'],
@@ -522,14 +579,21 @@ try {
     }
     if (!$u['active']) fail(403, 'no_profile');
     if ($u['must_change'] && $u['temp_until'] && strtotime($u['temp_until'] . ' UTC') < time()) fail(403, 'temp_expired');
-    tx(function () use ($u) {
+    $r = tx(function () use ($u) {
       $now = lock_user((int)$u['id']);
       // the password was checked against $u; if an administrator reset it meanwhile, this sign-in does not count
       if ($now['pw_hash'] !== $u['pw_hash'] || !$now['active'] || ($now['locked_until'] && strtotime($now['locked_until'] . ' UTC') > time())) fail(400, 'invalid_credentials');
       q('UPDATE fn_users SET fails = 0 WHERE id = ?', [$u['id']]);
-      new_session((int)$u['id'], 'password', (int)$now['cred_ver']);
+      if (device_known($now)) { // a remembered device: the password is enough
+        new_session((int)$u['id'], 'full', (int)$now['cred_ver']);
+        q('UPDATE fn_users SET last_login = ? WHERE id = ?', [now(), $u['id']]);
+        audit((int)$u['id'], 'auth.login', $u['email'], 'Eslab qolingan qurilma');
+        return ['step' => 'done'];
+      }
+      $sid = new_session((int)$u['id'], 'password', (int)$now['cred_ver']);
+      return ['step' => 'code', 'mailed' => send_code($now, $sid, true) === 'sent', 'app' => $now['totp'] !== null, 'to' => mask_email($u['email'])];
     });
-    out(200, ['step' => $u['totp'] !== null ? 'challenge' : 'enroll']);
+    out(200, $r);
   }
 
   if ($method === 'POST' && $path === '/mfa/enroll') {
@@ -540,18 +604,28 @@ try {
     out(200, ['secret' => $secret, 'uri' => 'otpauth://totp/' . rawurlencode('Federatsiya Nazorat:' . $s['email']) . '?secret=' . $secret . '&issuer=' . rawurlencode('Federatsiya Nazorat') . '&digits=6&period=30']);
   }
 
+  // another e-mailed code: during sign-in (password stage) or to confirm an action (full session)
+  if ($method === 'POST' && ($path === '/mfa/resend' || $path === '/mfa/send')) {
+    $s = $path === '/mfa/resend' ? need('password') : need('full');
+    // a new code for an action is sent at once when none is waiting; repeats wait a minute, at most 5 in a row
+    $r = tx(function () use ($s, $path) { $u = lock_user((int)$s['id']); return send_code($u, $s['sid'], $path === '/mfa/send' && !$u['mail_code']); });
+    if ($r === 'wait') fail(429, 'wait');
+    out(200, ['mailed' => $r === 'sent', 'to' => mask_email($s['email'])]);
+  }
+
   if ($method === 'POST' && $path === '/mfa/verify') {
     $s = need('password');
-    $code = (string)($body['code'] ?? '');
-    $r = tx(function () use ($s, $code) {
+    $code = (string)($body['code'] ?? ''); $remember = ($body['remember'] ?? false) === true;
+    $r = tx(function () use ($s, $code, $remember) {
       $u = lock_user((int)$s['id']); // one verification per account at a time: a code cannot be used twice in parallel
       if ($u['locked_until'] && strtotime($u['locked_until'] . ' UTC') > time()) return 'rate';
-      $enrolling = $u['totp'] === null;
+      $byMail = mail_code_ok($u, $s['sid'], $code);
+      $enrolling = !$byMail && $u['totp'] === null;
       $secret = null;
-      if (!$enrolling) $secret = unseal($u['totp']);
-      elseif ($u['totp_pending'] !== null) { $p = explode(':', (string)unseal($u['totp_pending']), 2); if (count($p) === 2 && hash_equals($p[0], $s['sid'])) $secret = $p[1]; }
-      $step = ($secret !== null && preg_match('/^\d{6}$/', $code)) ? totp_match($secret, $code, (int)$u['totp_step']) : 0;
-      if (!$step) {
+      if (!$byMail && !$enrolling) $secret = unseal($u['totp']);
+      elseif (!$byMail && $u['totp_pending'] !== null) { $p = explode(':', (string)unseal($u['totp_pending']), 2); if (count($p) === 2 && hash_equals($p[0], $s['sid'])) $secret = $p[1]; }
+      $step = $byMail ? (int)$u['totp_step'] : (($secret !== null && preg_match('/^\d{6}$/', $code)) ? totp_match($secret, $code, (int)$u['totp_step']) : 0);
+      if (!$byMail && !$step) {
         q('INSERT INTO fn_attempts (ip, at) VALUES (?, ?)', [ip(), now()]);
         // 5 wrong codes on one account, across all its sessions: locked for 15 min, every session closed
         if ((int)$u['mfa_fails'] + 1 >= 5) {
@@ -566,6 +640,7 @@ try {
       if (q('DELETE FROM fn_sessions WHERE id = ? AND cred_ver = ?', [$s['sid'], $u['cred_ver']])->rowCount() !== 1) return 'gone';
       q('UPDATE fn_users SET totp_step = ?, mfa_fails = 0, last_login = ?' . ($enrolling ? ', totp = ?, totp_pending = NULL' : '') . ' WHERE id = ?', $enrolling ? [$step, now(), seal($secret), $u['id']] : [$step, now(), $u['id']]);
       new_session((int)$u['id'], 'full', (int)$u['cred_ver']); // a new id: the one seen before 2FA is never promoted
+      if ($remember) remember_device((int)$u['id'], (int)$u['cred_ver']);
       if ($enrolling) audit((int)$u['id'], 'auth.2fa_enrolled', $u['email'], 'Ikki bosqichli himoya ulandi');
       audit((int)$u['id'], 'auth.login', $u['email']);
       return 'ok';

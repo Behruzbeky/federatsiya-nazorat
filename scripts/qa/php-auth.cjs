@@ -14,16 +14,26 @@ const freshCode = async (sec, email = 'admin@nazorat.test') => {
   const step = +sql(`SELECT totp_step FROM fn_users WHERE email = '${email}'`).trim();
   for (;;) { const now = Math.floor(Date.now() / 30000); if (step < now + 1) { const target = Math.max(step + 1, now); return totp(sec, target * 30000 + 1000 - Date.now()); } await new Promise((r) => setTimeout(r, 2000)); }
 };
+// codes are e-mailed: the test server writes each message to a folder; the newest unread one for an address is taken
+const MAILDIR = fs.mkdtempSync(path.join(os.tmpdir(), 'fnmail-')); const seenMail = new Set();
+const mailCode = async (to) => {
+  for (let i = 0; i < 40; i++) {
+    const f = fs.readdirSync(MAILDIR).sort().reverse().find((n) => !seenMail.has(n) && fs.readFileSync(path.join(MAILDIR, n), 'utf8').startsWith('To: ' + to + '\n') && /Kod \/ Код: \d{6}/.test(fs.readFileSync(path.join(MAILDIR, n), 'utf8')));
+    if (f) { fs.readdirSync(MAILDIR).forEach((n) => seenMail.add(n)); return fs.readFileSync(path.join(MAILDIR, f), 'utf8').match(/Kod \/ Код: (\d{6})/)[1]; }
+    await new Promise((r) => setTimeout(r, 150));
+  }
+  throw new Error('no code e-mailed to ' + to + ' in ' + MAILDIR + ': ' + fs.readdirSync(MAILDIR).map((n) => fs.readFileSync(path.join(MAILDIR, n), 'utf8').slice(0, 120)).join(' | '));
+};
 const sql = (q) => execFileSync(MYSQL, ['-ufn', '-pfnpass', '-h127.0.0.1', '-P3307', '-N', '-B', 'fn_test', '-e', q], { encoding: 'utf8' });
 
 (async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fnphp-')); const TOKEN = crypto.randomBytes(24).toString('hex'), AUDIT = crypto.randomBytes(32).toString('hex');
   fs.copyFileSync(path.join(ROOT, 'server/php/app.php'), path.join(dir, 'app.php'));
   fs.writeFileSync(path.join(dir, 'orgs.json'), execFileSync(process.execPath, [path.join(ROOT, 'scripts/orgs.mjs')]));
-  fs.writeFileSync(path.join(dir, 'config.php'), `<?php return ['db_host' => '127.0.0.1;port=3307', 'db_name' => 'fn_test', 'db_user' => 'fn', 'db_pass' => 'fnpass', 'totp_key' => '${crypto.randomBytes(32).toString('base64')}', 'audit_key' => '${AUDIT}', 'setup_token' => '${TOKEN}', 'mail_off' => true];`);
-  sql('DROP TABLE IF EXISTS fn_sessions, fn_attempts, fn_audit, fn_users, fn_meta, fn_state, fn_state_history, fn_rows, fn_rows_hist, fn_events, fn_requests');
+  fs.writeFileSync(path.join(dir, 'config.php'), `<?php return ['db_host' => '127.0.0.1;port=3307', 'db_name' => 'fn_test', 'db_user' => 'fn', 'db_pass' => 'fnpass', 'totp_key' => '${crypto.randomBytes(32).toString('base64')}', 'audit_key' => '${AUDIT}', 'setup_token' => '${TOKEN}', 'mail_off' => true, 'mail_dir' => '${MAILDIR.replace(/\\/g, '/')}'];`);
+  sql('DROP TABLE IF EXISTS fn_devices, fn_sessions, fn_attempts, fn_audit, fn_users, fn_meta, fn_state, fn_state_history, fn_rows, fn_rows_hist, fn_events, fn_requests');
   const srv = spawn(PHP, ['-S', `localhost:${PORT}`, '-t', ROOT, path.join(__dirname, 'php-router.php')], { env: { ...process.env, FN_APP_DIR: dir }, stdio: ['ignore', 'ignore', 'pipe'] });
-  let phpErr = ''; srv.stderr.on('data', (d) => { const s = String(d); if (/Fatal|Warning|Notice|Deprecated|fn api/.test(s)) phpErr += s; });
+  let phpErr = ''; srv.stderr.on('data', (d) => { const s = String(d); if (process.env.PHPLOG) process.stderr.write(s); if (/Fatal|Warning|Notice|Deprecated|fn api/.test(s)) phpErr += s; });
   await new Promise((r) => setTimeout(r, 900));
   const post = (p, body, h = {}) => fetch(BASE + '/api' + p, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-FN': '1', ...h }, body: JSON.stringify(body) });
   const b = await chromium.launch(); const errs = [];
@@ -42,10 +52,10 @@ const sql = (q) => execFileSync(MYSQL, ['-ufn', '-pfnpass', '-h127.0.0.1', '-P33
     const err = async () => { await p.waitForSelector('#lgErr:not([hidden])', { timeout: 6000 }); return p.locator('#lgErr').innerText(); };
     const submit = () => p.click('#loginForm [type=submit]');
     const logoutWait = async () => { await Promise.all([p.waitForEvent('load'), p.click('[data-action=logout]')]); await p.waitForSelector('[name=email]'); };
-    const creds = async (e, pw) => { await p.fill('[name=email]', e); await p.fill('[name=password]', pw); await submit(); };
+    const creds = async (e, pw) => { await ctx.clearCookies({ name: 'fn_dev' }); await p.fill('[name=email]', e); await p.fill('[name=password]', pw); await submit(); };
     const enrolAndIn = async (e, pw, newPw) => {
-      await creds(e, pw); await p.waitForSelector('.mfa-qr'); const sec = (await p.locator('code.mono').innerText()).trim();
-      await p.fill('[name=code]', totp(sec)); await submit(); if (newPw) { await p.waitForSelector('[name=pw1]'); await p.fill('[name=pw1]', newPw); await p.fill('[name=pw2]', newPw); await submit(); }
+      await creds(e, pw); await p.waitForSelector('[name=code]'); const sec = await mailCode(e);
+      await p.fill('[name=code]', sec); await submit(); if (newPw) { await p.waitForSelector('[name=pw1]'); await p.fill('[name=pw1]', newPw); await p.fill('[name=pw2]', newPw); await submit(); }
       await p.waitForSelector('.page'); return sec;
     };
     await p.goto(BASE + '/'); await p.evaluate(() => localStorage.setItem('fn.lang', 'ru')); await p.reload();
@@ -53,11 +63,10 @@ const sql = (q) => execFileSync(MYSQL, ['-ufn', '-pfnpass', '-h127.0.0.1', '-P33
     ok(await p.locator('#roleList').count() === 0 && !(await p.content()).includes('data-action="resetDemo"'), 'sign-in screen: no role picker, no demo reset');
     await creds('admin@nazorat.test', 'wrong-password'); ok((await err()).includes('Неверная'), 'wrong password');
     await creds('nobody@nazorat.test', 'whatever-pass'); ok((await err()).includes('Неверная'), 'unknown e-mail: same message');
-    await creds('admin@nazorat.test', su.password); await p.waitForSelector('.mfa-qr');
-    ok(await p.locator('.mfa-qr').evaluate((i) => i.complete && i.naturalWidth > 0), 'QR code drawn in the browser');
-    const asec = (await p.locator('code.mono').innerText()).trim();
-    await p.fill('[name=code]', '123456'); await submit(); ok((await err()).includes('Код'), 'wrong 2FA code');
-    await p.fill('[name=code]', totp(asec)); await submit(); await p.waitForSelector('[name=pw1]');
+    await creds('admin@nazorat.test', su.password); await p.waitForSelector('[name=code]');
+    const acode = await mailCode('admin@nazorat.test'); ok(/admin@/.test(await p.locator('#loginForm').innerText()) === false && (await p.locator('#loginForm').innerText()).includes('ad•'), 'code e-mailed, the address shown masked');
+    await p.fill('[name=code]', acode === '123456' ? '654321' : '123456'); await submit(); ok((await err()).includes('Код'), 'wrong 2FA code');
+    await p.fill('[name=code]', acode); await submit(); await p.waitForSelector('[name=pw1]');
     ok((await fetch(BASE + '/api/admin/users')).status === 401, 'admin API closed without the session cookie');
     await p.fill('[name=pw1]', 'short'); await p.fill('[name=pw2]', 'short'); await submit(); ok(await p.locator('[name=pw1]').count() === 1, 'short password blocked');
     await p.fill('[name=pw1]', 'Admin-is-in-it-2026'); await p.fill('[name=pw2]', 'Admin-is-in-it-2026'); await submit(); ok((await err()).includes('почт'), 'password containing the e-mail name refused');
@@ -65,6 +74,18 @@ const sql = (q) => execFileSync(MYSQL, ['-ufn', '-pfnpass', '-h127.0.0.1', '-P33
     await p.fill('[name=pw1]', su.password); await p.fill('[name=pw2]', su.password); await submit(); ok((await err()).includes('отличаться'), 'same password refused');
     await p.fill('[name=pw1]', 'Bosh-Nazorat-2026x'); await p.fill('[name=pw2]', 'Bosh-Nazorat-2026x'); await submit(); await p.waitForSelector('.page');
     ok((await p.locator('#top').innerText()).includes('Bosh administrator'), 'admin signed in');
+    {
+      await logoutWait(); await p.fill('[name=email]', 'admin@nazorat.test'); await p.fill('[name=password]', 'Bosh-Nazorat-2026x'); await submit(); await p.waitForSelector('[name=code]');
+      await p.fill('[name=code]', await mailCode('admin@nazorat.test')); await submit(); await p.waitForSelector('.page'); // "remember" is ticked by default
+      await logoutWait(); await p.fill('[name=email]', 'admin@nazorat.test'); await p.fill('[name=password]', 'Bosh-Nazorat-2026x'); await submit(); await p.waitForSelector('.page');
+      ok(true, 'remembered device: the next sign-in needs only the password');
+      const dc = (await ctx.cookies()).find((c) => c.name === 'fn_dev');
+      ok(dc && dc.httpOnly && dc.secure && dc.sameSite === 'Strict', 'device cookie: HttpOnly, Secure, SameSite=Strict');
+      sql("UPDATE fn_users SET cred_ver = cred_ver + 1 WHERE email = 'admin@nazorat.test'"); // what a password change or reset does
+      await p.reload(); await p.waitForSelector('[name=email]'); await p.fill('[name=email]', 'admin@nazorat.test'); await p.fill('[name=password]', 'Bosh-Nazorat-2026x'); await submit();
+      await p.waitForSelector('[name=code]'); ok(true, 'after a password change or reset the device is forgotten');
+      await p.fill('[name=code]', await mailCode('admin@nazorat.test')); await submit(); await p.waitForSelector('.page');
+    }
     const cookies = await ctx.cookies(); const sid = cookies.find((c) => c.name === 'fn_sid');
     ok(sid && sid.httpOnly && sid.secure && sid.sameSite === 'Strict' && sid.path === '/api/', 'session cookie: HttpOnly, Secure, SameSite=Strict, /api/ only');
     ok(!(await p.evaluate(() => JSON.stringify(localStorage) + JSON.stringify(sessionStorage))).match(/[0-9a-f]{64}/), 'no session token in browser storage');
@@ -105,7 +126,7 @@ const sql = (q) => execFileSync(MYSQL, ['-ufn', '-pfnpass', '-h127.0.0.1', '-P33
     await p.evaluate(() => { location.hash = '#/settings'; }); await p.waitForSelector('#goLive');
     await p.fill('#goLive [name=w]', 'нет'); await p.click('#goLive button'); await p.waitForTimeout(500);
     ok(sql("SELECT v FROM fn_meta WHERE k = 'dataset'").trim() === 'demo', 'wrong confirmation word: nothing happens');
-    await p.fill('#goLive [name=w]', 'РАБОТА'); await p.fill('#goLive [name=code]', await freshCode(asec)); await Promise.all([p.waitForEvent('load'), p.click('#goLive button')]); await p.waitForSelector('.page');
+    await p.fill('#goLive [name=w]', 'РАБОТА'); await p.click('#goLive button'); await p.waitForSelector('#accCode'); await p.fill('#accCode [name=code]', await mailCode('admin@nazorat.test')); await Promise.all([p.waitForEvent('load'), p.click('#accCode button')]); await p.waitForSelector('.page');
     ok(sql("SELECT v FROM fn_meta WHERE k = 'dataset'").trim() === 'live' && sql('SELECT COUNT(*) FROM fn_rows').trim() === '0', 'administrator switched to real work: sample records deleted');
     await p.evaluate(() => { location.hash = '#/dashboard'; }); await p.waitForSelector('[data-k=active]');
     ok((await p.locator('[data-k=active]').innerText()).trim() === '0', 'real work starts with no members');
@@ -117,7 +138,7 @@ const sql = (q) => execFileSync(MYSQL, ['-ufn', '-pfnpass', '-h127.0.0.1', '-P33
     await logoutWait();
 
     // the new person: temporary password -> 2FA -> own password; no admin powers
-    const usec = await enrolAndIn('acc@nazorat.test', tmp, 'Rahimova-Own-Pass-1');
+    const usec = await enrolAndIn('acc@nazorat.test', tmp, 'Rahimova-Own-Pass-1'); // the code it used
     ok((await p.locator('#top').innerText()).includes('Rahimova'), 'accountant signed in with own password');
     await p.evaluate(() => { location.hash = '#/settings'; }); await p.waitForTimeout(600); ok(await p.locator('#accounts').count() === 0, 'accountant: no user administration');
     ok((await p.locator('.card', { hasText: '28.12.2026' }).count()) > 0, 'accountant sees the holiday the administrator saved (shared server data)');
@@ -185,7 +206,7 @@ const sql = (q) => execFileSync(MYSQL, ['-ufn', '-pfnpass', '-h127.0.0.1', '-P33
     await logoutWait(); await p.reload(); await p.waitForTimeout(700);
     ok(await p.locator('[name=email]').isVisible(), 'after sign-out a reload shows sign-in');
     // the same 2FA code cannot be used twice
-    const lastStep = +sql("SELECT totp_step FROM fn_users WHERE email = 'acc@nazorat.test'").trim(); const used = totp(usec, (lastStep - Math.floor(Date.now() / 30000)) * 30000); await creds('acc@nazorat.test', 'Rahimova-Own-Pass-1'); await p.waitForSelector('[name=code]');
+    const used = usec; await creds('acc@nazorat.test', 'Rahimova-Own-Pass-1'); await p.waitForSelector('[name=code]');
     await p.fill('[name=code]', used); await submit(); ok((await err()).includes('Код'), 'a 2FA code already used is refused');
     await p.click('[data-auth=cancel]'); await p.waitForSelector('[name=email]');
     // lockout after 5 wrong passwords, even with the right one afterwards
@@ -193,18 +214,18 @@ const sql = (q) => execFileSync(MYSQL, ['-ufn', '-pfnpass', '-h127.0.0.1', '-P33
     await creds('acc@nazorat.test', 'Rahimova-Own-Pass-1'); ok((await err()).includes('попыток'), 'account locked for 15 min after 5 wrong passwords');
 
     // admin: reset password + 2FA (also unlocks), then switch off
-    await enrolAndIn2(); async function enrolAndIn2() { await creds('admin@nazorat.test', 'Bosh-Nazorat-2026x'); await p.waitForSelector('[name=code]'); await p.fill('[name=code]', await freshCode(asec)); await submit(); await p.waitForSelector('.page'); }
+    await enrolAndIn2(); async function enrolAndIn2() { await creds('admin@nazorat.test', 'Bosh-Nazorat-2026x'); await p.waitForSelector('[name=code]'); await p.fill('[name=code]', await mailCode('admin@nazorat.test')); await submit(); await p.waitForSelector('.page'); }
     await p.evaluate(() => { location.hash = '#/settings'; }); await p.waitForSelector('#accounts tbody tr');
     const row = p.locator('#accounts tbody tr', { hasText: 'acc@nazorat.test' });
     await row.locator('[data-acc^="reset2:"]').click(); await row.locator('[data-acc^="reset2:"]').click(); await p.waitForSelector('#accCode');
     await p.fill('#accCode [name=code]', '000000'); await p.click('#accCode button'); await p.waitForTimeout(600);
     ok(await p.locator('.acc-pw').count() === 0, 'resetting 2FA without a valid fresh code is refused');
-    await p.fill('#accCode [name=code]', await freshCode(asec)); await p.click('#accCode button'); await p.waitForSelector('.acc-pw');
+    await p.fill('#accCode [name=code]', await mailCode('admin@nazorat.test')); await p.click('#accCode button'); await p.waitForSelector('.acc-pw');
     const tmp2 = (await p.locator('.acc-pw').innerText()).trim(); await p.click('[data-acc=close]');
     await logoutWait();
-    await creds('acc@nazorat.test', tmp2); await p.waitForSelector('.mfa-qr'); ok(true, 'after reset with 2FA: unlocked, new temporary password, phone app set up again');
+    await creds('acc@nazorat.test', tmp2); await p.waitForSelector('[name=code]'); ok(true, 'after reset with 2FA: unlocked, new temporary password, phone app set up again');
     await p.click('[data-auth=cancel]'); await p.waitForSelector('[name=email]');
-    await enrolAndIn2b(); async function enrolAndIn2b() { await creds('admin@nazorat.test', 'Bosh-Nazorat-2026x'); await p.waitForSelector('[name=code]'); await p.fill('[name=code]', await freshCode(asec)); await submit(); await p.waitForSelector('.page'); }
+    await enrolAndIn2b(); async function enrolAndIn2b() { await creds('admin@nazorat.test', 'Bosh-Nazorat-2026x'); await p.waitForSelector('[name=code]'); await p.fill('[name=code]', await mailCode('admin@nazorat.test')); await submit(); await p.waitForSelector('.page'); }
     await p.evaluate(() => { location.hash = '#/settings'; }); await p.waitForSelector('#accounts tbody tr');
     await p.locator('#accounts tbody tr', { hasText: 'acc@nazorat.test' }).locator('[data-acc^="off:"]').click(); await p.waitForTimeout(600);
     ok((await p.locator('#accounts tbody tr', { hasText: 'acc@nazorat.test' }).innerText()).includes('Отключ'), 'switched off in the list');
@@ -220,7 +241,7 @@ const sql = (q) => execFileSync(MYSQL, ['-ufn', '-pfnpass', '-h127.0.0.1', '-P33
     }
     const kinds = rows.map((r) => r[2]);
     ok(chain && rows.length > 8, `audit: ${rows.length} entries, HMAC chain intact`);
-    ok(['admin.setup', 'auth.2fa_enrolled', 'auth.login', 'auth.password', 'admin.user_created', 'auth.logout', 'auth.locked', 'admin.password_reset', 'admin.user_off'].every((k) => kinds.includes(k)), 'audit has setup, 2FA, logins, passwords, creation, lockout, reset, switch-off');
+    ok(['admin.setup', 'auth.login', 'auth.password', 'admin.user_created', 'auth.logout', 'auth.locked', 'admin.password_reset', 'admin.user_off'].every((k) => kinds.includes(k)), 'audit has setup, logins, passwords, creation, lockout, reset, switch-off');
     // server-side protections, straight against the API
     const sess = async (email, pw) => { const r = await post('/login', { email, password: pw }); const c = (r.headers.get('set-cookie') || '').split(';')[0]; return { status: r.status, c }; };
     const withC = (c) => ({ Cookie: c });
@@ -246,7 +267,8 @@ const sql = (q) => execFileSync(MYSQL, ['-ufn', '-pfnpass', '-h127.0.0.1', '-P33
     ok((await rq({ role: 'admin' })).status === 422 && (await rq({ phone: 'abc' })).status === 422 && (await rq({ email: 'x' })).status === 422, 'administrator role, bad phone, bad e-mail refused');
     ok((await rq({ email: 'r2@nazorat.test' })).status === 200 && (await rq({ email: 'r3@nazorat.test' })).status === 200 && (await rq({ email: 'r4@nazorat.test' })).status === 429, 'more than 3 requests an hour from one address refused');
     const as = await sess('admin@nazorat.test', 'Bosh-Nazorat-2026x');
-    const av = await post('/mfa/verify', { code: await freshCode(asec) }, withC(as.c)); const ac = (av.headers.get('set-cookie') || '').split(';')[0];
+    ok((await post('/mfa/resend', {}, withC(as.c))).status === 429, 'a new code only after a minute');
+    const av = await post('/mfa/verify', { code: await mailCode('admin@nazorat.test') }, withC(as.c)); const ac = (av.headers.get('set-cookie') || '').split(';')[0];
     const apost = (u, body) => post(u, body, withC(ac));
     ok((await post('/admin/requests/1/approve', { role: 'acc', scope: 'R10-S1' })).status === 401, 'approving needs an administrator session');
     const list = await (await fetch(BASE + '/api/admin/requests', { headers: withC(ac) })).json();
@@ -254,7 +276,7 @@ const sql = (q) => execFileSync(MYSQL, ['-ufn', '-pfnpass', '-h127.0.0.1', '-P33
     ok(list.length === 3 && list.every((r) => r.status === 'new'), 'administrator sees the waiting requests');
     ok((await apost(`/admin/requests/${nid}/approve`, { role: 'acc', scope: 'R10-S99' })).status === 422, 'approval with an unknown society refused');
     const ap = await (await apost(`/admin/requests/${nid}/approve`, { role: 'acc', scope: 'R10-S1', full_name: 'Yangi Xodim' })).json();
-    ok(/^([A-Za-z2-9]{4}-){3}[A-Za-z2-9]{4}$/.test(ap.password || '') && ap.mailed === false && sql("SELECT CONCAT(role, scope_org, must_change) FROM fn_users WHERE email = 'new@nazorat.test'").trim() === 'accR10-S11', 'approved: account with the chosen role and a temporary password (mail off here: reported as not sent)');
+    ok(/^([A-Za-z2-9]{4}-){3}[A-Za-z2-9]{4}$/.test(ap.password || '') && ap.mailed === true && fs.readdirSync(MAILDIR).some((n) => { const m = fs.readFileSync(path.join(MAILDIR, n), 'utf8'); return m.startsWith('To: new@nazorat.test') && m.includes(ap.password); }) && sql("SELECT CONCAT(role, scope_org, must_change) FROM fn_users WHERE email = 'new@nazorat.test'").trim() === 'accR10-S11', 'approved: account with the chosen role and a temporary password e-mailed to the person');
     ok((await apost(`/admin/requests/${nid}/approve`, { role: 'acc', scope: 'R10-S1' })).status === 409, 'a request is approved only once');
     ok((await apost(`/admin/requests/${rid}/reject`, { reason: 'Notanish' })).status === 200 && (await apost(`/admin/requests/${rid}/approve`, { role: 'acc', scope: 'R10-S1' })).status === 409, 'a rejected request cannot be approved');
     ok((await sess('new@nazorat.test', ap.password)).status === 200, 'the new person signs in with the temporary password');
@@ -263,7 +285,7 @@ const sql = (q) => execFileSync(MYSQL, ['-ufn', '-pfnpass', '-h127.0.0.1', '-P33
     ok(ex.status === 403 && (await ex.json()).error === 'temp_expired', 'a temporary password older than 72 h no longer works');
     if (process.env.SHOTS) { // the administrator's view of the requests, for a look by eye
       await p.goto(BASE + '/'); await p.waitForSelector('[name=email]'); await creds('admin@nazorat.test', 'Bosh-Nazorat-2026x'); await p.waitForSelector('[name=code]');
-      await p.fill('[name=code]', await freshCode(asec)); await submit(); await p.waitForSelector('.page');
+      await p.fill('[name=code]', await mailCode('admin@nazorat.test')); await submit(); await p.waitForSelector('.page');
       await p.evaluate(() => { location.hash = '#/settings'; }); await p.waitForSelector('#accounts .tbl'); await p.waitForTimeout(500);
       await p.locator('#accounts').screenshot({ path: path.join(process.env.SHOTS, 'requests.png') });
     }
@@ -277,7 +299,7 @@ const sql = (q) => execFileSync(MYSQL, ['-ufn', '-pfnpass', '-h127.0.0.1', '-P33
     sql(`UPDATE fn_meta SET v = '3' WHERE k = 'schema'`);
     await p.evaluate(() => fetch('/api/health'));
     ok(sql("SELECT org FROM fn_rows WHERE tbl = 'members' AND id = 'M-old1'").trim() === 'R10-S1' && sql("SELECT COUNT(*) FROM fn_events WHERE text = 'Old entry'").trim() === '1'
-      && sql("SELECT v FROM fn_meta WHERE k = 'schema'").trim() === '6', 'records of the earlier storage are carried over on upgrade');
+      && sql("SELECT v FROM fn_meta WHERE k = 'schema'").trim() === '7', 'records of the earlier storage are carried over on upgrade');
   } finally { await b.close(); srv.kill(); fs.rmSync(dir, { recursive: true, force: true }); }
   console.log(fails.length ? `\n${fails.length} FAILED` : '\nall passed'); process.exit(fails.length ? 1 : 0);
 })();
