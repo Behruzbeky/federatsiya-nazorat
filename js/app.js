@@ -49,7 +49,8 @@ function wireLogin() {
    temporary one is still in use -> role and scope from the profile in the database. */
 let auth = null; // the auth module, loaded only in server mode
 const errText = (e) => t({ invalid_credentials: 'err_invalid', invalid_grant: 'err_invalid', rate: 'err_rate', network: 'err_network',
-  mfa_verification_failed: 'err_mfa', mfa: 'err_mfa', weak_password: 'pwRules', same_password: 'err_samePw', no_profile: 'err_noprofile', user_banned: 'err_noprofile', no_session: 'sessionLost' }[e && e.code] || 'err_server');
+  mfa_verification_failed: 'err_mfa', mfa: 'err_mfa', weak_password: 'pwRules', same_password: 'err_samePw', no_profile: 'err_noprofile', user_banned: 'err_noprofile', no_session: 'sessionLost', temp_expired: 'err_tempExpired',
+  bad_email: 'acc_errEmail', bad_name: 'acc_errName', bad_phone: 'rq_errPhone', bad_org: 'rq_errOrg' }[e && e.code] || 'err_server');
 function roleFromProfile(p) {
   const tpl = ROLES.find((r) => r.id === p.role && r.id !== 'overview');
   if (!tpl) return null;
@@ -67,7 +68,19 @@ function showErr(e) { const el = $('#lgErr'); if (el) { el.textContent = typeof 
 function busy(on) { $('#loginForm').querySelectorAll('button, input').forEach((x) => { x.disabled = on; }); }
 const stepCreds = () => loginStep(`<label class="field"><span>${esc(t('email'))}</span><input name="email" type="email" autocomplete="username" required maxlength="200" spellcheck="false"></label>
   <label class="field"><span>${esc(t('password'))}</span><input name="password" type="password" autocomplete="current-password" required maxlength="200"></label>
-  <button class="btn primary block" type="submit">${esc(t('signIn'))}</button>`);
+  <button class="btn primary block" type="submit">${esc(t('signIn'))}</button>
+  <button class="btn ghost block sm" type="button" data-auth="request">${esc(t('rq_link'))}</button>`);
+// asking for an account: an administrator approves it and the temporary password goes to this e-mail
+const stepRequest = () => loginStep(`<h3 class="lg-h">${esc(t('rq_link'))}</h3><p class="muted small">${esc(t('rq_hint'))}</p>
+  <label class="field"><span>${esc(t('acc_person'))}</span><input name="full_name" autocomplete="name" required maxlength="120"></label>
+  <label class="field"><span>${esc(t('email'))}</span><input name="email" type="email" autocomplete="email" required maxlength="190" spellcheck="false"></label>
+  <label class="field"><span>${esc(t('rq_phone'))}</span><input name="phone" type="tel" autocomplete="tel" required maxlength="25" placeholder="+998"></label>
+  <label class="field"><span>${esc(t('rq_org'))}</span><input name="org" required maxlength="200"></label>
+  <label class="field"><span>${esc(t('rq_role'))}</span><select name="role">${ROLES.filter((r) => !['overview', 'admin'].includes(r.id)).map((r) => `<option value="${r.id}">${esc(t(r.key))}</option>`).join('')}</select></label>
+  <label class="field"><span>${esc(t('rq_note'))}</span><textarea name="note" maxlength="500" rows="2"></textarea></label>
+  <input name="website" tabindex="-1" autocomplete="off" aria-hidden="true" style="position:absolute;left:-9999px;width:1px;height:1px">
+  <button class="btn primary block" type="submit">${esc(t('rq_send'))}</button>
+  <button class="btn ghost block sm" type="button" data-auth="cancel">${esc(t('back'))}</button>`);
 function stepMfa(state, extra = {}) {
   const enrol = state.step === 'enroll';
   loginStep(`<h3 class="lg-h">${esc(t(enrol ? 'mfaEnrollTitle' : 'otpTitle'))}</h3>
@@ -92,11 +105,14 @@ async function finishLogin(restored) {
   enter(role, restored);
 }
 let flow = { step: 'creds' };
-const renderFlow = () => (flow.step === 'pw' ? stepNewPw() : flow.step === 'creds' ? stepCreds() : stepMfa(flow, flow));
+const renderFlow = () => (flow.step === 'pw' ? stepNewPw() : flow.step === 'creds' ? stepCreds() : flow.step === 'request' ? stepRequest() : stepMfa(flow, flow));
 function serverLogin() {
   const f = $('#loginForm'); f.dataset.server = '1';
   stepCreds();
-  f.addEventListener('click', (e) => { if (e.target.closest('[data-auth=cancel]')) { Promise.resolve(auth?.signOut()).catch(() => {}); flow = { step: 'creds' }; stepCreds(); } });
+  f.addEventListener('click', (e) => {
+    if (e.target.closest('[data-auth=request]')) { flow = { step: 'request' }; stepRequest(); return; }
+    if (e.target.closest('[data-auth=cancel]')) { if (flow.step !== 'request') Promise.resolve(auth?.signOut()).catch(() => {}); flow = { step: 'creds' }; stepCreds(); }
+  });
   f.addEventListener('submit', async (event) => {
     event.preventDefault();
     const v = Object.fromEntries(new FormData(f));
@@ -104,7 +120,10 @@ function serverLogin() {
     busy(true);
     try {
       auth ||= await import('./auth.js');
-      if (flow.step === 'creds') {
+      if (flow.step === 'request') {
+        await auth.requestAccess({ full_name: v.full_name.trim(), email: v.email.trim(), phone: v.phone.trim(), org: v.org.trim(), role: v.role, note: v.note.trim(), website: v.website });
+        flow = { step: 'creds' }; stepCreds(); toast(t('rq_sent'));
+      } else if (flow.step === 'creds') {
         const st = await auth.signIn(v.email.trim(), v.password);
         if (st.step === 'done') return await finishLogin(false);
         flow = st.step === 'enroll' ? { ...st, ...(await auth.enroll()) } : st;
@@ -310,7 +329,8 @@ function wire() {
 }
 
 applyStatic(); wireLogin(); wire();
-if (storageProblem === 'corrupt') toast(t('storageCorrupt'), 'bad');
+if (storageProblem === 'corrupt' && !AUTH.server) toast(t('storageCorrupt'), 'bad');
+if (storageProblem === 'server') toast(t('serverRowsBad'), 'bad');
 try { if (sessionStorage.getItem('fn.idle')) { sessionStorage.removeItem('fn.idle'); toast(t('idleOut'), 'warn'); } } catch (e) { /* ignore */ }
 try { if (sessionStorage.getItem('fn.reset')) { sessionStorage.removeItem('fn.reset'); toast(t('resetDone')); } } catch (e) { /* ignore */ }
 document.addEventListener('fn-storage', (e) => {

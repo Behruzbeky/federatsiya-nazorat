@@ -9,7 +9,8 @@
 // Every state-changing request needs the X-FN header (a cross-site page cannot send it without CORS, which we never allow).
 declare(strict_types=1);
 
-const FN_SCHEMA = 5;
+const FN_SCHEMA = 6;
+const TEMP_TTL = 259200;     // a temporary password works for 72 h, then the administrator issues a new one
 const IDLE = 1800;            // 30 min without requests ends the session
 const ABSOLUTE = 43200;       // 12 h at most
 const PW_STAGE = 600;         // 10 min to finish 2FA after the password
@@ -73,6 +74,13 @@ function migrate(PDO $pdo): void {
   $pdo->exec("INSERT IGNORE INTO fn_meta (k, v) VALUES ('dataset', 'demo')");
   // ids are compared byte for byte, as the app does (ABC1 and abc1 are two receipts)
   $pdo->exec("ALTER TABLE fn_rows MODIFY id VARCHAR(100) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL");
+  // people asking for an account from the sign-in page; an administrator approves (account + temporary password) or refuses
+  $pdo->exec("CREATE TABLE IF NOT EXISTS fn_requests (id INT AUTO_INCREMENT PRIMARY KEY, at DATETIME NOT NULL, ip VARCHAR(45) NOT NULL,
+    email VARCHAR(190) NOT NULL, full_name VARCHAR(120) NOT NULL, phone VARCHAR(40) NOT NULL, org VARCHAR(200) NOT NULL, role VARCHAR(16) NOT NULL,
+    note VARCHAR(500) NOT NULL, status VARCHAR(10) NOT NULL DEFAULT 'new', decided_at DATETIME NULL, decided_by INT NULL, reason VARCHAR(300) NULL,
+    INDEX (status), INDEX (email), INDEX (ip, at)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+  if (!$pdo->query("SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'fn_users' AND COLUMN_NAME = 'temp_until'")->fetchColumn())
+    $pdo->exec("ALTER TABLE fn_users ADD COLUMN temp_until DATETIME NULL");
   if ($v > 0 && $v < 4) migrate_records($pdo);
   $pdo->exec("INSERT INTO fn_meta (k, v) VALUES ('schema', '" . FN_SCHEMA . "') ON DUPLICATE KEY UPDATE v = VALUES(v)");
 }
@@ -217,7 +225,8 @@ function me(array $u): array {
 function public_user(array $u): array {
   return ['id' => (int)$u['id'], 'email' => $u['email'], 'full_name' => $u['full_name'], 'role' => $u['role'],
           'scope' => $u['scope_group'] ?: ($u['scope_org'] ?: ''), 'active' => (bool)$u['active'], 'must_change' => (bool)$u['must_change'],
-          'has_2fa' => $u['totp'] !== null, 'last_login' => $u['last_login']];
+          'has_2fa' => $u['totp'] !== null, 'last_login' => $u['last_login'],
+          'temp_expired' => (bool)$u['must_change'] && !empty($u['temp_until']) && strtotime($u['temp_until'] . ' UTC') < time()];
 }
 
 /* ---------- who may see and change which record ---------- */
@@ -425,9 +434,42 @@ function account_fields(array $b): array {
   if ($name === '' || mb_strlen($name) > 120) fail(422, 'bad_name');
   if (!filter_var($email, FILTER_VALIDATE_EMAIL) || strlen($email) > 190) fail(422, 'bad_email');
   if (!isset(ROLES[$role])) fail(422, 'bad_role');
-  if (!preg_match(SCOPE_RE[ROLES[$role]], $scope)) fail(422, 'bad_scope');
+  if (!preg_match(SCOPE_RE[ROLES[$role]], $scope) || !org_known($scope)) fail(422, 'bad_scope');
   return ['full_name' => $name, 'email' => $email, 'role' => $role,
           'scope_org' => ROLES[$role] === 'group' || $scope === '' ? null : $scope, 'scope_group' => ROLES[$role] === 'group' ? $scope : null];
+}
+
+/** Plain-text e-mail through the hosting's mail(); false when it could not be handed over (the administrator then passes it on himself). */
+function send_mail(string $to, string $subject, string $text): bool {
+  global $CFG;
+  if (!empty($CFG['mail_off']) || !filter_var($to, FILTER_VALIDATE_EMAIL) || preg_match('/[\r\n]/', $to)) return false;
+  $from = (string)($CFG['mail_from'] ?? ('noreply@' . preg_replace('/[^a-z0-9.\-]/i', '', (string)($_SERVER['HTTP_HOST'] ?? 'localhost'))));
+  if (!filter_var($from, FILTER_VALIDATE_EMAIL)) return false;
+  $h = ['From: Federatsiya Nazorat <' . $from . '>', 'MIME-Version: 1.0', 'Content-Type: text/plain; charset=UTF-8', 'Content-Transfer-Encoding: 8bit', 'Auto-Submitted: auto-generated'];
+  try { return @mail($to, mb_encode_mimeheader($subject, 'UTF-8'), $text, implode("\r\n", $h), '-f' . $from); } catch (Throwable $e) { return false; }
+}
+function site_url(): string { global $CFG; return rtrim((string)($CFG['site_url'] ?? ('https://' . ($_SERVER['HTTP_HOST'] ?? ''))), '/'); }
+/** New account with a temporary password (valid TEMP_TTL); returns the password, shown once. */
+function create_account(array $f, int $by, string $basis): string {
+  if (q('SELECT 1 FROM fn_users WHERE email = ?', [$f['email']])->fetchColumn()) fail(409, 'email_exists');
+  $pw = temp_password(); $hash = pw_hash($pw);
+  try {
+    q('INSERT INTO fn_users (email, full_name, role, scope_org, scope_group, pw_hash, created_by, temp_until) VALUES (?,?,?,?,?,?,?,?)',
+      [$f['email'], $f['full_name'], $f['role'], $f['scope_org'], $f['scope_group'], $hash, $by, gmdate('Y-m-d H:i:s', time() + TEMP_TTL)]);
+  } catch (PDOException $e) { if ($e->getCode() === '23000') fail(409, 'email_exists'); throw $e; }
+  audit($by, 'admin.user_created', $f['email'], $basis);
+  return $pw;
+}
+function temp_mail(string $email, string $name, string $pw): bool {
+  $url = site_url();
+  return send_mail($email, 'Federatsiya Nazorat: kirish / вход', "Assalomu alaykum, $name!\n\nFederatsiya Nazorat tizimiga kirish ochildi.\nManzil: $url\nLogin: $email\nVaqtinchalik parol: $pw\n\n"
+    . "Parol 72 soat amal qiladi. Birinchi kirishda telefoningizga autentifikator ilovasini ulaysiz va oʻz parolingizni oʻrnatasiz.\n\n---\n\n"
+    . "Здравствуйте, $name!\n\nВам открыт доступ к системе Federatsiya Nazorat.\nАдрес: $url\nЛогин: $email\nВременный пароль: $pw\n\n"
+    . "Пароль действует 72 часа. При первом входе вы подключите приложение-аутентификатор на телефоне и зададите свой пароль.\n\nAgar siz soʻrov yubormagan boʻlsangiz, bu xatni eʼtiborsiz qoldiring. / Если вы не отправляли заявку, просто проигнорируйте это письмо.\n");
+}
+function public_request(array $r): array {
+  return ['id' => (int)$r['id'], 'at' => $r['at'], 'email' => $r['email'], 'full_name' => $r['full_name'], 'phone' => $r['phone'], 'org' => $r['org'],
+          'role' => $r['role'], 'note' => $r['note'], 'status' => $r['status'], 'decided_at' => $r['decided_at'], 'reason' => $r['reason'], 'decided_by' => $r['decider'] ?? null];
 }
 
 /* ---------- routing ---------- */
@@ -479,6 +521,7 @@ try {
       fail(400, 'invalid_credentials');
     }
     if (!$u['active']) fail(403, 'no_profile');
+    if ($u['must_change'] && $u['temp_until'] && strtotime($u['temp_until'] . ' UTC') < time()) fail(403, 'temp_expired');
     tx(function () use ($u) {
       $now = lock_user((int)$u['id']);
       // the password was checked against $u; if an administrator reset it meanwhile, this sign-in does not count
@@ -648,6 +691,35 @@ try {
     out(200, ['version' => $v]);
   }
 
+  // anyone may ask for an account; the answer is the same whether or not the e-mail is known, so it reveals nothing
+  if ($method === 'POST' && $path === '/access/request') {
+    if (trim((string)($body['website'] ?? '')) !== '') out(200, ['ok' => true]); // a field people never see: filled only by bots
+    $name = trim(preg_replace('/\s+/u', ' ', (string)($body['full_name'] ?? ''))); $email = strtolower(trim((string)($body['email'] ?? '')));
+    $phone = trim((string)($body['phone'] ?? '')); $org = trim(preg_replace('/\s+/u', ' ', (string)($body['org'] ?? '')));
+    $role = (string)($body['role'] ?? ''); $note = trim((string)($body['note'] ?? ''));
+    if ($name === '' || mb_strlen($name) > 120) fail(422, 'bad_name');
+    if (!filter_var($email, FILTER_VALIDATE_EMAIL) || strlen($email) > 190) fail(422, 'bad_email');
+    if (!preg_match('/^\+?[0-9 ()\-]{7,25}$/', $phone)) fail(422, 'bad_phone');
+    if ($org === '' || mb_strlen($org) > 200) fail(422, 'bad_org');
+    if (!isset(ROLES[$role]) || $role === 'admin') fail(422, 'bad_role');
+    if (mb_strlen($note) > 500) fail(422, 'bad_request');
+    $r = tx(function () use ($name, $email, $phone, $org, $role, $note) {
+      q('SELECT v FROM fn_meta WHERE k = ? FOR UPDATE', ['schema']); // one request at a time: the limits below cannot be raced
+      if ((int)q('SELECT COUNT(*) FROM fn_requests WHERE ip = ? AND at > ?', [ip(), gmdate('Y-m-d H:i:s', time() - 3600)])->fetchColumn() >= 3) return 'rate';
+      if ((int)q("SELECT COUNT(*) FROM fn_requests WHERE status = 'new'")->fetchColumn() >= 300) return 'rate';
+      // an account already there, or a request already waiting: nothing new is stored, the answer stays the same
+      if (q('SELECT 1 FROM fn_users WHERE email = ?', [$email])->fetchColumn() || q("SELECT 1 FROM fn_requests WHERE email = ? AND status = 'new'", [$email])->fetchColumn()) return 'ok';
+      q('INSERT INTO fn_requests (at, ip, email, full_name, phone, org, role, note) VALUES (?,?,?,?,?,?,?,?)', [now(), ip(), $email, $name, $phone, $org, $role, $note]);
+      audit(null, 'access.requested', $email, $role . ' · ' . mb_substr($org, 0, 150));
+      return 'new';
+    });
+    if ($r === 'rate') fail(429, 'rate');
+    if ($r === 'new') foreach (q("SELECT email FROM fn_users WHERE role = 'admin' AND active = 1")->fetchAll(PDO::FETCH_COLUMN) as $to)
+      send_mail($to, 'Federatsiya Nazorat: yangi soʻrov / новая заявка', "Kirish uchun yangi soʻrov / Новая заявка на доступ:\n\n$name\n$email\n$phone\n$org\nRol / роль: $role\n\n"
+        . "Koʻrib chiqish / Рассмотреть: " . site_url() . " → Sozlamalar / Настройки → Soʻrovlar / Заявки\n");
+    out(200, ['ok' => true]);
+  }
+
   if ($method === 'GET' && $path === '/health') { q('SELECT 1')->fetchColumn(); out(200, ['ok' => true, 'schema' => FN_SCHEMA]); }
   if ($method === 'GET' && $path === '/me') { $s = need('full', false); out(200, me($s)); }
 
@@ -661,7 +733,7 @@ try {
     tx(function () use ($s, $hash) {
       $u = lock_user((int)$s['id']);
       if ((int)$u['cred_ver'] !== (int)$s['s_ver']) fail(401, 'no_session');
-      q('UPDATE fn_users SET pw_hash = ?, must_change = 0, cred_ver = cred_ver + 1 WHERE id = ?', [$hash, $u['id']]);
+      q('UPDATE fn_users SET pw_hash = ?, must_change = 0, temp_until = NULL, cred_ver = cred_ver + 1 WHERE id = ?', [$hash, $u['id']]);
       q('UPDATE fn_sessions SET cred_ver = ? WHERE id = ?', [(int)$u['cred_ver'] + 1, $s['sid']]);
       q('DELETE FROM fn_sessions WHERE user_id = ? AND id <> ?', [$u['id'], $s['sid']]); // other devices must sign in again
       audit((int)$u['id'], 'auth.password', $u['email'], 'Parol almashtirildi');
@@ -707,15 +779,37 @@ try {
     if ($method === 'GET' && $path === '/admin/audit') out(200, q('SELECT a.id, a.at, a.kind, a.object, a.basis, a.ip, u.full_name FROM fn_audit a LEFT JOIN fn_users u ON u.id = a.user_id ORDER BY a.id DESC LIMIT 300')->fetchAll());
     if ($method === 'POST' && $path === '/admin/users') {
       $f = account_fields($body);
-      if (q('SELECT 1 FROM fn_users WHERE email = ?', [$f['email']])->fetchColumn()) fail(409, 'email_exists');
-      $pw = temp_password();
-      $hash = pw_hash($pw);
-      try { tx(function () use ($f, $a, $hash) {
-        q('INSERT INTO fn_users (email, full_name, role, scope_org, scope_group, pw_hash, created_by) VALUES (?,?,?,?,?,?,?)',
-          [$f['email'], $f['full_name'], $f['role'], $f['scope_org'], $f['scope_group'], $hash, $a['id']]);
-        audit((int)$a['id'], 'admin.user_created', $f['email'], $f['role'] . ' ' . ($f['scope_group'] ?? $f['scope_org'] ?? 'republic'));
-      }); } catch (PDOException $e) { if (db()->inTransaction()) db()->rollBack(); if ($e->getCode() === '23000') fail(409, 'email_exists'); throw $e; }
-      out(200, ['email' => $f['email'], 'password' => $pw]);
+      $pw = tx(fn() => create_account($f, (int)$a['id'], $f['role'] . ' ' . ($f['scope_group'] ?? $f['scope_org'] ?? 'republic')));
+      out(200, ['email' => $f['email'], 'password' => $pw, 'mailed' => !empty($body['mail']) && temp_mail($f['email'], $f['full_name'], $pw)]);
+    }
+    if ($method === 'GET' && $path === '/admin/requests')
+      out(200, array_map('public_request', q("SELECT r.*, u.full_name AS decider FROM fn_requests r LEFT JOIN fn_users u ON u.id = r.decided_by
+        WHERE r.status = 'new' OR r.decided_at > ? ORDER BY r.status = 'new' DESC, r.id DESC LIMIT 200", [gmdate('Y-m-d H:i:s', time() - 30 * 86400)])->fetchAll()));
+    if ($method === 'POST' && preg_match('#^/admin/requests/(\d+)/(approve|reject)$#', $path, $m)) {
+      $id = (int)$m[1];
+      if ($m[2] === 'reject') {
+        $reason = trim((string)($body['reason'] ?? '')); if (mb_strlen($reason) > 300) fail(422, 'bad_request');
+        $r = tx(function () use ($id, $a, $reason) {
+          $r = q('SELECT * FROM fn_requests WHERE id = ? FOR UPDATE', [$id])->fetch();
+          if (!$r) fail(404, 'not_found');
+          if ($r['status'] !== 'new') fail(409, 'already_decided');
+          q("UPDATE fn_requests SET status = 'rejected', decided_at = ?, decided_by = ?, reason = ? WHERE id = ?", [now(), $a['id'], $reason, $id]);
+          audit((int)$a['id'], 'access.rejected', $r['email'], $reason);
+          return $r;
+        });
+        out(200, ['ok' => true]);
+      }
+      $res = tx(function () use ($id, $a, $body) {
+        $r = q('SELECT * FROM fn_requests WHERE id = ? FOR UPDATE', [$id])->fetch();
+        if (!$r) fail(404, 'not_found');
+        if ($r['status'] !== 'new') fail(409, 'already_decided');
+        // the administrator decides role and organisation; the e-mail stays the one the person gave (the password goes there)
+        $f = account_fields(['email' => $r['email'], 'full_name' => $body['full_name'] ?? $r['full_name'], 'role' => $body['role'] ?? '', 'scope' => $body['scope'] ?? '']);
+        $pw = create_account($f, (int)$a['id'], 'Soʻrov #' . $id . ': ' . $f['role'] . ' ' . ($f['scope_group'] ?? $f['scope_org'] ?? 'republic'));
+        q("UPDATE fn_requests SET status = 'approved', decided_at = ?, decided_by = ? WHERE id = ?", [now(), $a['id'], $id]);
+        return ['f' => $f, 'pw' => $pw];
+      });
+      out(200, ['email' => $res['f']['email'], 'password' => $res['pw'], 'mailed' => temp_mail($res['f']['email'], $res['f']['full_name'], $res['pw'])]);
     }
     if ($method === 'POST' && preg_match('#^/admin/users/(\d+)/(reset|active)$#', $path, $m)) {
       $u = q('SELECT * FROM fn_users WHERE id = ?', [(int)$m[1]])->fetch();
@@ -727,11 +821,11 @@ try {
         $pw = temp_password(); $hash = pw_hash($pw);
         tx(function () use ($u, $a, $mfa, $hash) {
           lock_user((int)$u['id']);
-          q('UPDATE fn_users SET pw_hash = ?, must_change = 1, fails = 0, mfa_fails = 0, locked_until = NULL, cred_ver = cred_ver + 1' . ($mfa ? ', totp = NULL, totp_pending = NULL, totp_step = 0' : '') . ' WHERE id = ?', [$hash, $u['id']]);
+          q('UPDATE fn_users SET pw_hash = ?, must_change = 1, temp_until = UTC_TIMESTAMP() + INTERVAL ' . (TEMP_TTL / 3600) . ' HOUR, fails = 0, mfa_fails = 0, locked_until = NULL, cred_ver = cred_ver + 1' . ($mfa ? ', totp = NULL, totp_pending = NULL, totp_step = 0' : '') . ' WHERE id = ?', [$hash, $u['id']]);
           q('DELETE FROM fn_sessions WHERE user_id = ?', [$u['id']]);
           audit((int)$a['id'], 'admin.password_reset', $u['email'], $mfa ? 'Parol va 2FA tiklandi' : 'Vaqtinchalik parol berildi');
         });
-        out(200, ['email' => $u['email'], 'password' => $pw]);
+        out(200, ['email' => $u['email'], 'password' => $pw, 'mailed' => !empty($body['mail']) && temp_mail($u['email'], $u['full_name'], $pw)]);
       }
       $on = $body['active'] ?? null; if (!is_bool($on)) fail(422, 'bad_request');
       tx(function () use ($u, $a, $on) {

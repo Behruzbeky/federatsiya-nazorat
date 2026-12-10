@@ -47,7 +47,7 @@ function valid(state) {
   return true;
 }
 function setAside(raw) {
-  if (AUTH.server) { storageProblem = 'corrupt'; noSave = true; return; } // never overwrite the server copy with sample data
+  if (AUTH.server) { storageProblem = 'server'; noSave = true; return; } // never overwrite the server copy with sample data
   try { localStorage.setItem(key + '.broken', raw); localStorage.removeItem(key); } catch (e) { /* storage unavailable */ }
   storageProblem = 'corrupt';
 }
@@ -72,7 +72,7 @@ function serverState() {
     st[tbl].push(doc);
   }
   st.events = (STATE.events || []).map((e) => ({ at: new Date(String(e.at).replace(' ', 'T') + 'Z'), user: e.user, kind: e.kind, text: e.text, obj: e.obj, basis: e.basis, ip: '' }));
-  if (bad) storageProblem = 'corrupt';
+  if (bad) storageProblem = 'server'; // some records from the server could not be read: they are left out
   return st;
 }
 let raw = null, state = null, noSave = false;

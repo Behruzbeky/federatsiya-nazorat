@@ -20,8 +20,8 @@ const sql = (q) => execFileSync(MYSQL, ['-ufn', '-pfnpass', '-h127.0.0.1', '-P33
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fnphp-')); const TOKEN = crypto.randomBytes(24).toString('hex'), AUDIT = crypto.randomBytes(32).toString('hex');
   fs.copyFileSync(path.join(ROOT, 'server/php/app.php'), path.join(dir, 'app.php'));
   fs.writeFileSync(path.join(dir, 'orgs.json'), execFileSync(process.execPath, [path.join(ROOT, 'scripts/orgs.mjs')]));
-  fs.writeFileSync(path.join(dir, 'config.php'), `<?php return ['db_host' => '127.0.0.1;port=3307', 'db_name' => 'fn_test', 'db_user' => 'fn', 'db_pass' => 'fnpass', 'totp_key' => '${crypto.randomBytes(32).toString('base64')}', 'audit_key' => '${AUDIT}', 'setup_token' => '${TOKEN}'];`);
-  sql('DROP TABLE IF EXISTS fn_sessions, fn_attempts, fn_audit, fn_users, fn_meta, fn_state, fn_state_history, fn_rows, fn_rows_hist, fn_events');
+  fs.writeFileSync(path.join(dir, 'config.php'), `<?php return ['db_host' => '127.0.0.1;port=3307', 'db_name' => 'fn_test', 'db_user' => 'fn', 'db_pass' => 'fnpass', 'totp_key' => '${crypto.randomBytes(32).toString('base64')}', 'audit_key' => '${AUDIT}', 'setup_token' => '${TOKEN}', 'mail_off' => true];`);
+  sql('DROP TABLE IF EXISTS fn_sessions, fn_attempts, fn_audit, fn_users, fn_meta, fn_state, fn_state_history, fn_rows, fn_rows_hist, fn_events, fn_requests');
   const srv = spawn(PHP, ['-S', `localhost:${PORT}`, '-t', ROOT, path.join(__dirname, 'php-router.php')], { env: { ...process.env, FN_APP_DIR: dir }, stdio: ['ignore', 'ignore', 'pipe'] });
   let phpErr = ''; srv.stderr.on('data', (d) => { const s = String(d); if (/Fatal|Warning|Notice|Deprecated|fn api/.test(s)) phpErr += s; });
   await new Promise((r) => setTimeout(r, 900));
@@ -233,6 +233,42 @@ const sql = (q) => execFileSync(MYSQL, ['-ufn', '-pfnpass', '-h127.0.0.1', '-P33
     const r4 = await post('/mfa/verify', { code: '000000' }, withC(sB.c)); const r5 = await post('/mfa/verify', { code: '000000' }, withC(sB.c));
     ok(r4.status === 422 && r5.status === 429, '5 wrong 2FA codes across two sessions lock the account');
     ok((await sess('acc@nazorat.test', tmp2)).status === 429, 'locked account: even the right password waits 15 min');
+    // access requests: anyone asks from the sign-in page, an administrator approves, a temporary password follows
+    sql('DELETE FROM fn_attempts');
+    await p.goto(BASE + '/'); await p.waitForSelector('[data-auth=request]'); await p.click('[data-auth=request]'); await p.waitForSelector('[name=phone]');
+    await p.fill('[name=full_name]', 'Yangi Xodim'); await p.fill('[name=email]', 'new@nazorat.test'); await p.fill('[name=phone]', '+998 90 123 45 67');
+    await p.fill('[name=org]', 'Buxoro shahar jamiyati'); await p.selectOption('[name=role]', 'acc'); if (process.env.SHOTS) await p.locator('.login-card').screenshot({ path: path.join(process.env.SHOTS, 'request-form.png') }); await submit(); await p.waitForSelector('[name=password]');
+    ok(sql("SELECT CONCAT(status, '|', role, '|', phone) FROM fn_requests WHERE email = 'new@nazorat.test'").trim() === 'new|acc|+998 90 123 45 67', 'request sent from the sign-in screen is stored');
+    const rq = (o) => post('/access/request', { full_name: 'Q', email: 'q@nazorat.test', phone: '+998901112233', org: 'X', role: 'acc', ...o });
+    ok((await rq({ email: 'new@nazorat.test' })).status === 200 && sql("SELECT COUNT(*) FROM fn_requests WHERE email = 'new@nazorat.test'").trim() === '1', 'a second request for the same e-mail: same answer, nothing new stored');
+    ok((await rq({ email: 'admin@nazorat.test' })).status === 200 && sql("SELECT COUNT(*) FROM fn_requests WHERE email = 'admin@nazorat.test'").trim() === '0', 'request for an existing account: same answer, nothing stored');
+    ok((await rq({ email: 'bot@nazorat.test', website: 'http://spam' })).status === 200 && sql("SELECT COUNT(*) FROM fn_requests WHERE email = 'bot@nazorat.test'").trim() === '0', 'bot field filled: nothing stored');
+    ok((await rq({ role: 'admin' })).status === 422 && (await rq({ phone: 'abc' })).status === 422 && (await rq({ email: 'x' })).status === 422, 'administrator role, bad phone, bad e-mail refused');
+    ok((await rq({ email: 'r2@nazorat.test' })).status === 200 && (await rq({ email: 'r3@nazorat.test' })).status === 200 && (await rq({ email: 'r4@nazorat.test' })).status === 429, 'more than 3 requests an hour from one address refused');
+    const as = await sess('admin@nazorat.test', 'Bosh-Nazorat-2026x');
+    const av = await post('/mfa/verify', { code: await freshCode(asec) }, withC(as.c)); const ac = (av.headers.get('set-cookie') || '').split(';')[0];
+    const apost = (u, body) => post(u, body, withC(ac));
+    ok((await post('/admin/requests/1/approve', { role: 'acc', scope: 'R10-S1' })).status === 401, 'approving needs an administrator session');
+    const list = await (await fetch(BASE + '/api/admin/requests', { headers: withC(ac) })).json();
+    const nid = list.find((r) => r.email === 'new@nazorat.test').id, rid = list.find((r) => r.email === 'r2@nazorat.test').id;
+    ok(list.length === 3 && list.every((r) => r.status === 'new'), 'administrator sees the waiting requests');
+    ok((await apost(`/admin/requests/${nid}/approve`, { role: 'acc', scope: 'R10-S99' })).status === 422, 'approval with an unknown society refused');
+    const ap = await (await apost(`/admin/requests/${nid}/approve`, { role: 'acc', scope: 'R10-S1', full_name: 'Yangi Xodim' })).json();
+    ok(/^([A-Za-z2-9]{4}-){3}[A-Za-z2-9]{4}$/.test(ap.password || '') && ap.mailed === false && sql("SELECT CONCAT(role, scope_org, must_change) FROM fn_users WHERE email = 'new@nazorat.test'").trim() === 'accR10-S11', 'approved: account with the chosen role and a temporary password (mail off here: reported as not sent)');
+    ok((await apost(`/admin/requests/${nid}/approve`, { role: 'acc', scope: 'R10-S1' })).status === 409, 'a request is approved only once');
+    ok((await apost(`/admin/requests/${rid}/reject`, { reason: 'Notanish' })).status === 200 && (await apost(`/admin/requests/${rid}/approve`, { role: 'acc', scope: 'R10-S1' })).status === 409, 'a rejected request cannot be approved');
+    ok((await sess('new@nazorat.test', ap.password)).status === 200, 'the new person signs in with the temporary password');
+    sql("UPDATE fn_users SET temp_until = UTC_TIMESTAMP() - INTERVAL 1 HOUR WHERE email = 'new@nazorat.test'");
+    const ex = await post('/login', { email: 'new@nazorat.test', password: ap.password });
+    ok(ex.status === 403 && (await ex.json()).error === 'temp_expired', 'a temporary password older than 72 h no longer works');
+    if (process.env.SHOTS) { // the administrator's view of the requests, for a look by eye
+      await p.goto(BASE + '/'); await p.waitForSelector('[name=email]'); await creds('admin@nazorat.test', 'Bosh-Nazorat-2026x'); await p.waitForSelector('[name=code]');
+      await p.fill('[name=code]', await freshCode(asec)); await submit(); await p.waitForSelector('.page');
+      await p.evaluate(() => { location.hash = '#/settings'; }); await p.waitForSelector('#accounts .tbl'); await p.waitForTimeout(500);
+      await p.locator('#accounts').screenshot({ path: path.join(process.env.SHOTS, 'requests.png') });
+    }
+    const kinds2 = sql('SELECT kind FROM fn_audit').split('\n');
+    ok(['access.requested', 'access.rejected'].every((k) => kinds2.includes(k)), 'requests and decisions are in the audit journal');
     ok(errs.length === 0, 'no page errors ' + errs.join('; '));
     ok(!phpErr, 'no PHP warnings ' + phpErr.slice(0, 300));
     // upgrade from the single-document store (schema 3): its records become rows, its journal becomes events
@@ -241,7 +277,7 @@ const sql = (q) => execFileSync(MYSQL, ['-ufn', '-pfnpass', '-h127.0.0.1', '-P33
     sql(`UPDATE fn_meta SET v = '3' WHERE k = 'schema'`);
     await p.evaluate(() => fetch('/api/health'));
     ok(sql("SELECT org FROM fn_rows WHERE tbl = 'members' AND id = 'M-old1'").trim() === 'R10-S1' && sql("SELECT COUNT(*) FROM fn_events WHERE text = 'Old entry'").trim() === '1'
-      && sql("SELECT v FROM fn_meta WHERE k = 'schema'").trim() === '5', 'records of the earlier storage are carried over on upgrade');
+      && sql("SELECT v FROM fn_meta WHERE k = 'schema'").trim() === '6', 'records of the earlier storage are carried over on upgrade');
   } finally { await b.close(); srv.kill(); fs.rmSync(dir, { recursive: true, force: true }); }
   console.log(fails.length ? `\n${fails.length} FAILED` : '\nall passed'); process.exit(fails.length ? 1 : 0);
 })();

@@ -28,6 +28,8 @@ export async function changePassword(password) { await call('/password', { passw
 /** Reopening the page: the cookie may still hold a full session. */
 export async function refresh() { await call('/me'); full = true; }
 export async function profile() { const p = await call('/me'); return p && p.active ? p : null; }
+/** Anyone may ask for an account; the answer is the same whether or not the e-mail is known. */
+export const requestAccess = (form) => call('/access/request', form);
 export const audit = () => Promise.resolve(); // the server logs sign-in, sign-out and password changes itself
 /** Ends the session on the server. Rejects if the server could not be reached: the cookie may still be valid. */
 export async function signOut() {
@@ -46,6 +48,9 @@ export const admin = {
   verify: () => call('/admin/audit/verify'),
   goLive: (code) => call('/admin/dataset', { mode: 'live', confirm: 'LIVE', code }),
   create: (form) => call('/admin/users', form),
-  reset: (id, mfa, code) => call(`/admin/users/${id}/reset`, mfa ? { mfa: true, code } : { mfa: false }),
+  reset: (id, mfa, code, mail) => call(`/admin/users/${id}/reset`, mfa ? { mfa: true, code, mail: !!mail } : { mfa: false, mail: !!mail }),
+  requests: () => call('/admin/requests'),
+  approve: (id, form) => call(`/admin/requests/${id}/approve`, form),
+  reject: (id, reason) => call(`/admin/requests/${id}/reject`, { reason }),
   active: (id, on) => call(`/admin/users/${id}/active`, { active: !!on }),
 };

@@ -6,11 +6,9 @@ const D = {
     tagline: 'Aʼzolar, badallar va ajratmalarning yagona elektron nazorati',
     login: 'Tizimga kirish', loginHint: 'Kirish uchun rolni tanlang',
     username: 'Login', password: 'Parol', role: 'Rol', next: 'Davom etish', signIn: 'Kirish', back: 'Orqaga',
-    otpTitle: 'Ikki bosqichli tasdiqlash', otpHint: 'Telefoningizga yuborilgan 6 xonali kod (demo: 246810)', otpBad: 'Kod notoʻgʻri',
-    secure: 'Demo: 2FA va audit jurnali namunasi',
-    demoBanner: 'haqiqiy autentifikatsiya yoʻq, sintetik maʼlumotlar',
-    pp: 'f.b.', vsPrev: 'Oʻtgan oyga nisbatan oʻzgarish', liveFeed: 'Jonli tushumlar', liveNote: 'bank koʻchirmasidan real vaqtda (demo oqim)', regionsCollect: 'Hududlar boʻyicha yigʻiluvchanlik', pause: 'Pauza', resume: 'Davom',
-    disclaimer: 'Norasmiy konsepsiya-demo. Bu haqiqiy kirish sahifasi emas — hech qanday maʼlumot yuborilmaydi va saqlanmaydi.', concept: 'Konsepsiya · MVP demo', logout: 'Chiqish',
+    otpTitle: 'Ikki bosqichli tasdiqlash', otpBad: 'Kod notoʻgʻri',
+    pp: 'f.b.', vsPrev: 'Oʻtgan oyga nisbatan oʻzgarish', liveFeed: 'Jonli tushumlar', regionsCollect: 'Hududlar boʻyicha yigʻiluvchanlik', pause: 'Pauza', resume: 'Davom',
+    logout: 'Chiqish',
     search: 'Qidirish: aʼzo, jamiyat, tranzaksiya…',
     // nav
     dashboard: 'Boshqaruv paneli', members: 'Aʼzolar reyestri', fees: 'Aʼzolik badallari', bank: 'Bank tushumlari',
@@ -64,17 +62,14 @@ const D = {
     // settings
     rulesTitle: 'Taqsimot qoidalari (versiyalangan)', tariffsTitle: 'Tariflar', rolesTitle: 'Rollar va vakolatlar', calendar: 'Ish kunlari kalendari',
     readOnly: 'Faqat koʻrish', perm_view: 'Koʻrish', perm_edit: 'Kiritish', perm_approve: 'Tasdiqlash', perm_admin: 'Sozlash',
-    demoNote: 'Demo maʼlumotlar. Tarif va qoidalar Kengash qarorlari bilan tasdiqlanishi kerak.',
     saved: 'Saqlandi', exported: 'Fayl tayyorlandi', actionLogged: 'Amal audit jurnaliga yozildi',
   },
   ru: {
     org: 'Федерация обществ защиты прав потребителей Узбекистана', tagline: 'Единый электронный контроль членов, взносов и отчислений',
     login: 'Вход в систему', loginHint: 'Выберите роль для входа', username: 'Логин', password: 'Пароль', role: 'Роль',
-    next: 'Продолжить', signIn: 'Войти', back: 'Назад', otpTitle: 'Двухфакторное подтверждение', otpHint: '6-значный код из SMS (демо: 246810)', otpBad: 'Неверный код',
-    secure: 'Демо: образец 2FA и журнала аудита',
-    demoBanner: 'без настоящей аутентификации, синтетические данные',
-    pp: 'п.п.', vsPrev: 'Изменение к прошлому месяцу', liveFeed: 'Поступления онлайн', liveNote: 'из банковской выписки в реальном времени (демо-поток)', regionsCollect: 'Собираемость по регионам', pause: 'Пауза', resume: 'Продолжить',
-    disclaimer: 'Неофициальный концепт-демо. Это не настоящая страница входа — никакие данные не отправляются и не сохраняются.', concept: 'Концепция · MVP демо', logout: 'Выйти', search: 'Поиск: член, общество, транзакция…',
+    next: 'Продолжить', signIn: 'Войти', back: 'Назад', otpTitle: 'Двухфакторное подтверждение', otpBad: 'Неверный код',
+    pp: 'п.п.', vsPrev: 'Изменение к прошлому месяцу', liveFeed: 'Поступления онлайн', regionsCollect: 'Собираемость по регионам', pause: 'Пауза', resume: 'Продолжить',
+    logout: 'Выйти', search: 'Поиск: член, общество, транзакция…',
     dashboard: 'Панель управления', members: 'Реестр членов', fees: 'Членские взносы', bank: 'Банковские поступления', distribution: 'Расчет отчислений',
     transfers: 'Контроль перечислений', groups: 'Опорные группы', reports: 'Отчетность', alerts: 'Уведомления', audit: 'Журнал аудита', settings: 'Правила и роли',
     r_head: 'Руководство центрального аппарата', r_fin: 'Центральная финансово-контрольная служба', r_region: 'Руководитель территориального объединения',
@@ -108,16 +103,13 @@ const D = {
     tasks: 'Поручения', assignee: 'Исполнитель', measures: 'Принятые меры', closeTask: 'Закрыть', closed: 'Закрыто', open: 'Открыто',
     a_overdue: 'Просрочено отчисление', a_unclear: 'Неидентифицированное поступление', a_register: 'Реестр не сдан', a_soon: 'Приближается срок',
     rulesTitle: 'Правила распределения (версии)', tariffsTitle: 'Тарифы', rolesTitle: 'Роли и полномочия', calendar: 'Календарь рабочих дней', readOnly: 'Только просмотр',
-    perm_view: 'Просмотр', perm_edit: 'Ввод', perm_approve: 'Утверждение', perm_admin: 'Настройка', demoNote: 'Демо-данные. Тарифы и правила подлежат утверждению решениями Совета.',
-    saved: 'Сохранено', exported: 'Файл сформирован', actionLogged: 'Действие записано в журнал аудита',
+    perm_view: 'Просмотр', perm_edit: 'Ввод', perm_approve: 'Утверждение', perm_admin: 'Настройка', saved: 'Сохранено', exported: 'Файл сформирован', actionLogged: 'Действие записано в журнал аудита',
   },
   en: {
     org: 'Federation of Consumer Rights Protection Societies of Uzbekistan', tagline: 'Unified electronic control of members, fees and allocations',
     login: 'Sign in', loginHint: 'Choose a role to sign in', username: 'Login', password: 'Password', role: 'Role', next: 'Continue', signIn: 'Sign in', back: 'Back',
-    otpTitle: 'Two-factor verification', otpHint: '6-digit SMS code (demo: 246810)', otpBad: 'Wrong code', secure: 'Demo: sample 2FA and audit trail',
-    demoBanner: 'no real authentication, synthetic data',
-    pp: 'pp', vsPrev: 'Change vs previous month', liveFeed: 'Live receipts', liveNote: 'from the bank feed in real time (demo stream)', regionsCollect: 'Collection by region', pause: 'Pause', resume: 'Resume',
-    disclaimer: 'Unofficial concept demo. This is not a real sign-in page — no data is sent or stored.', concept: 'Concept · MVP demo', logout: 'Sign out',
+    otpTitle: 'Two-factor verification', otpBad: 'Wrong code', pp: 'pp', vsPrev: 'Change vs previous month', liveFeed: 'Live receipts', regionsCollect: 'Collection by region', pause: 'Pause', resume: 'Resume',
+    logout: 'Sign out',
     search: 'Search: member, society, transaction…', dashboard: 'Dashboard', members: 'Member registry', fees: 'Membership fees', bank: 'Bank receipts', distribution: 'Allocation calculator',
     transfers: 'Transfer control', groups: 'Support groups', reports: 'Reports', alerts: 'Notifications', audit: 'Audit log', settings: 'Rules & roles',
     r_head: 'Central office leadership', r_fin: 'Central finance & control', r_region: 'Territorial association head', r_chair: 'District society chair', r_acc: 'Accountant',
@@ -147,8 +139,7 @@ const D = {
     tasks: 'Tasks', assignee: 'Assignee', measures: 'Measures taken', closeTask: 'Close', closed: 'Closed', open: 'Open',
     a_overdue: 'Allocation overdue', a_unclear: 'Unidentified receipt', a_register: 'Register not submitted', a_soon: 'Deadline approaching',
     rulesTitle: 'Allocation rules (versioned)', tariffsTitle: 'Tariffs', rolesTitle: 'Roles & permissions', calendar: 'Working-day calendar', readOnly: 'Read only',
-    perm_view: 'View', perm_edit: 'Enter', perm_approve: 'Approve', perm_admin: 'Configure', demoNote: 'Demo data. Tariffs and rules must be approved by Council decisions.',
-    saved: 'Saved', exported: 'File ready', actionLogged: 'Action recorded in audit log',
+    perm_view: 'View', perm_edit: 'Enter', perm_approve: 'Approve', perm_admin: 'Configure', saved: 'Saved', exported: 'File ready', actionLogged: 'Action recorded in audit log',
   },
 };
 Object.assign(D.uz, {"kind":"Manba","memberDues":"Aʼzolik badali","sponsor":"Homiylik","grant":"Grant","aid":"Begʻaraz yordam","loanAid":"Qaytariladigan yordam","otherReceipt":"Boshqa tushum","bankOnly":"Koʻchirmani yuklang, keyin tushum manbasini tasdiqlang."});
@@ -274,3 +265,10 @@ const MONTH_FULL = {
   en: ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'],
 };
 export const monFull = (m) => MONTH_FULL[lang][m];
+// access requests from the sign-in page; temporary passwords that expire
+Object.assign(D.uz,{"rq_link": "Kirish huquqini soʻrash", "rq_hint": "Soʻrovni administrator koʻrib chiqadi. Tasdiqlansa, vaqtinchalik parol shu pochtaga keladi.", "rq_phone": "Telefon", "rq_org": "Tashkilot (jamiyat, hudud)", "rq_role": "Lavozim", "rq_note": "Izoh (ixtiyoriy)", "rq_send": "Yuborish", "rq_sent": "Soʻrov qabul qilindi. Administrator tasdiqlasa, vaqtinchalik parol pochtangizga keladi.", "rq_errPhone": "Telefon raqami notoʻgʻri", "rq_errOrg": "Tashkilotni yozing", "rq_title": "Kirish soʻrovlari", "rq_none": "Yangi soʻrovlar yoʻq", "rq_approve": "Tasdiqlash", "rq_reject": "Rad etish", "rq_reason": "Sabab (ixtiyoriy)", "rq_new": "Yangi", "rq_approved": "Tasdiqlangan", "rq_rejected": "Rad etilgan", "rq_approveTitle": "Soʻrovni tasdiqlash", "rq_wants": "Soʻragan", "rq_mailed": "Vaqtinchalik parol {email} manziliga yuborildi.", "rq_notMailed": "Xatni yuborib boʻlmadi. Parolni xodimga shaxsan yoki telefon orqali bering.", "rq_errDecided": "Bu soʻrov allaqachon koʻrib chiqilgan", "acc_mail": "Parolni pochtaga yuborish", "acc_tempExp": "Parol muddati tugagan", "err_tempExpired": "Vaqtinchalik parol muddati tugagan (72 soat). Administratordan yangisini soʻrang.", "acc_note": "Yangi foydalanuvchiga vaqtinchalik parol beriladi, u 72 soat amal qiladi. Birinchi kirishda u telefon ilovasini (2FA) ulaydi va oʻz parolini qoʻyadi.", "acc_tempHint": "Parol faqat hozir koʻrsatiladi. Pochta yetib bormasa, uni xodimga shaxsan yoki telefon orqali bering. 72 soat amal qiladi, birinchi kirishda almashtiriladi."});
+Object.assign(D.ru,{"rq_link": "Запросить доступ", "rq_hint": "Заявку рассмотрит администратор. Если её одобрят, временный пароль придёт на эту почту.", "rq_phone": "Телефон", "rq_org": "Организация (общество, регион)", "rq_role": "Должность", "rq_note": "Комментарий (необязательно)", "rq_send": "Отправить", "rq_sent": "Заявка принята. Если администратор её одобрит, временный пароль придёт вам на почту.", "rq_errPhone": "Неверный номер телефона", "rq_errOrg": "Укажите организацию", "rq_title": "Заявки на доступ", "rq_none": "Новых заявок нет", "rq_approve": "Одобрить", "rq_reject": "Отклонить", "rq_reason": "Причина (необязательно)", "rq_new": "Новая", "rq_approved": "Одобрена", "rq_rejected": "Отклонена", "rq_approveTitle": "Одобрение заявки", "rq_wants": "Запросил", "rq_mailed": "Временный пароль отправлен на {email}.", "rq_notMailed": "Письмо отправить не удалось. Передайте пароль сотруднику лично или по телефону.", "rq_errDecided": "Эта заявка уже рассмотрена", "acc_mail": "Отправить пароль на почту", "acc_tempExp": "Пароль просрочен", "err_tempExpired": "Срок временного пароля истёк (72 часа). Попросите у администратора новый.", "acc_note": "Новому пользователю выдаётся временный пароль на 72 часа. При первом входе он подключает приложение на телефоне (2FA) и ставит свой пароль.", "acc_tempHint": "Пароль показывается только сейчас. Если письмо не дойдёт, передайте его сотруднику лично или по телефону. Действует 72 часа, при первом входе заменяется."});
+Object.assign(D.en,{"rq_link": "Request access", "rq_hint": "An administrator reviews the request. If approved, a temporary password is sent to this e-mail.", "rq_phone": "Phone", "rq_org": "Organisation (society, region)", "rq_role": "Position", "rq_note": "Comment (optional)", "rq_send": "Send", "rq_sent": "Request received. If an administrator approves it, a temporary password will arrive by e-mail.", "rq_errPhone": "Invalid phone number", "rq_errOrg": "Enter the organisation", "rq_title": "Access requests", "rq_none": "No new requests", "rq_approve": "Approve", "rq_reject": "Reject", "rq_reason": "Reason (optional)", "rq_new": "New", "rq_approved": "Approved", "rq_rejected": "Rejected", "rq_approveTitle": "Approve the request", "rq_wants": "Asked for", "rq_mailed": "The temporary password was sent to {email}.", "rq_notMailed": "The e-mail could not be sent. Give the password to the person directly or by phone.", "rq_errDecided": "This request has already been decided", "acc_mail": "Send the password by e-mail", "acc_tempExp": "Password expired", "err_tempExpired": "The temporary password has expired (72 hours). Ask an administrator for a new one.", "acc_note": "A new user gets a temporary password valid for 72 hours. On first sign-in they connect the phone app (2FA) and set their own password.", "acc_tempHint": "The password is shown only now. If the e-mail does not arrive, give it to the person directly or by phone. Valid 72 hours, replaced at first sign-in."});
+Object.assign(D.uz,{"serverRowsBad": "Serverdagi ayrim yozuvlarni oʻqib boʻlmadi, ular koʻrsatilmadi. Administratorga xabar bering."});
+Object.assign(D.ru,{"serverRowsBad": "Некоторые записи на сервере не удалось прочитать, они не показаны. Сообщите администратору."});
+Object.assign(D.en,{"serverRowsBad": "Some records on the server could not be read and are not shown. Tell the administrator."});

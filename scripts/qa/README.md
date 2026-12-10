@@ -15,7 +15,7 @@ Server (PHP + MySQL, as on the hosting), on a throw-away local database:
 PHP=/path/to/php MYSQL=/path/to/mariadb node scripts/qa/php-auth.cjs
 ```
 
-php-auth.cjs drops and recreates its tables on every run: sign-in, 2FA, passwords, sessions, user administration,
+php-auth.cjs drops and recreates its tables on every run: sign-in, 2FA, passwords, sessions, user administration, access requests and their approval, expiry of temporary passwords,
 per-organisation reads and writes of records, separation of duties, closed months, all-or-nothing batches, history,
 the audit chain and the switch to real work. Never point it at a database with real data.
 
